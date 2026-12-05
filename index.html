@@ -157,6 +157,7 @@ td .pill{white-space:normal}
 
 /* rows with buttons wrap on phones instead of squeezing the text */
 @media(max-width:600px){.row:has(> .btn){flex-wrap:wrap;row-gap:8px}.row:has(> .btn) > .g{flex:1 1 100%}}
+.gcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}.gcard .gh{display:flex;gap:8px;align-items:flex-start}.gk{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 12px;margin-top:8px}.gk>div{font-size:12px;color:var(--mut)}.gk b{display:block;font-size:15px;color:var(--ink);margin-top:2px}
 </style>
 </head>
 <body>
@@ -303,7 +304,7 @@ function position(){
     else if(a.kind==='RECEIVABLE'){recv+=v}
     else alloc['Other']=(alloc['Other']||0)+v;
   }
-  return{assets,liab,nw:assets-liab,cost,value,liquid,bank,cards,loans,recv,limits,alloc};
+  liquid=efValue();return{assets,liab,nw:assets-liab,cost,value,liquid,bank,cards,loans,recv,limits,alloc};
 }
 /* credit card statement engine */
 const rootCard=a=>{const r=a&&a.share?acct(a.share):null;return r&&!r.closed&&r.kind==='CARD'&&!r.share?r:a};
@@ -406,7 +407,7 @@ function sipDone(s,m){return S.tx.some(t=>t.status==='POSTED'&&t.meta===('sip:'+
 
 /* FI + goals maths */
 function age(){const p=S.profile;if(!p.dob)return null;const d=pd(p.dob),n=new Date();let a=n.getFullYear()-d.getFullYear();if(n<new Date(n.getFullYear(),d.getMonth(),d.getDate()))a--;return a}
-function goalAccts(){const s=new Set();for(const g of S.goals)for(const id of g.accts||[])s.add(id);return s}
+function goalAccts(){const s=new Set();for(const a of S.accounts)if(!a.closed&&isGoalTag(accGoal(a)))s.add(a.id);return s}
 function fi(){
   const p=S.profile,exp=avgExp(),annual=exp*12,target=annual*(p.fiMult||30);
   const ga=goalAccts();let corpus=0;for(const a of active(['INVEST']))if(!ga.has(a.id)&&!a.ef)corpus+=mv(a);
@@ -420,10 +421,10 @@ function fi(){
 }
 function goalCalc(g){/*v2*/
   const yrs=Math.max(1/12,daysBetween(today(),g.date)/365.25);const inf=(g.infl??S.profile.infl??6)/100;const r=(g.ret??(yrs<=3?7:yrs<=7?9:11))/100;
-  const fv=g.target*Math.pow(1+inf,yrs);let cur=g.saved||0;for(const id of g.accts||[]){const a=acct(id);if(a)cur+=mv(a)}
+  const fv=g.target*Math.pow(1+inf,yrs);let cur=0;for(const a of accountsFor(g.id))cur+=Math.max(0,mv(a))
   const grown=cur*Math.pow(1+r,yrs);const gap=Math.max(0,fv-grown);const i=r/12,n=Math.round(yrs*12);
   const need=gap<=0?0:i>0?gap*i/(Math.pow(1+i,n)-1):gap/n;
-  const sip=S.sips.filter(s=>s.on&&(g.accts||[]).includes(s.to)).reduce((x,s)=>x+s.amt,0);
+  const sip=goalSips(g.id);
   return{yrs,fv,cur,need:Math.round(need),sip,progress:pct(cur,fv),on:sip>=need*0.98};
 }
 function taxNew(gross,empNps=0){
@@ -446,7 +447,7 @@ function health(){
 function insights(){
   const out=[];const hl=health(),p=S.profile,pos=position(),cm=monthStats(curM()),lm=monthStats(monthAdd(curM(),-1));
   if(!S.tx.length){out.push([1,'Start by adding your accounts','Bank accounts, cards and investments with today’s balances. Everything else builds on them.']);return out}
-  if(hl.efm<(p.efMonths||6))out.push([2,'Emergency fund is '+hl.efm.toFixed(1)+' months','Target '+(p.efMonths||6)+' months of expenses ('+RT(avgExp()*(p.efMonths||6))+') in bank or a liquid fund before raising risky SIPs.']);
+  if(hl.efm<(p.efMonths||6))out.push([2,'Emergency fund is '+hl.efm.toFixed(1)+' months','Target '+(p.efMonths||6)+' months of expenses ('+RT(avgExp()*(p.efMonths||6))+') in bank or a liquid fund before raising risky SIPs. Only accounts marked as emergency fund count (Edit account → Earmarked for).']);
   if(hl.util>30)out.push([2,'Card utilisation at '+hl.util.toFixed(0)+'%','Above 30% can pull your credit score down. Paying before the statement date lowers the reported figure.']);
   for(const a of active(['CARD'])){const c=cardInfo(a);if(c.remaining>0&&c.daysToDue<=5)out.push([2,a.name+': '+RT(c.remaining)+' due '+(c.daysToDue<0?'— overdue':'in '+c.daysToDue+' days'),'Pay the total due to avoid ~40% interest.'])}
   if(lm.inc&&lm.rate<20)out.push([2,'Last month you saved '+lm.rate.toFixed(0)+'% of income','Aim for 30%+ to keep your FI date moving closer.']);
@@ -759,13 +760,8 @@ function vWealth(){
    <p class="sm mut">FI number = ${R(f.annual)} yearly spend (3-month average) × ${S.profile.fiMult||30}. Assumes ${S.profile.ret||11}% return, ${S.profile.infl||6}% inflation, ${R(f.contrib)}/month invested rising ${S.profile.stepUp||0}% a year.${f.coast!=null?' Coast-FI figure for age '+(S.profile.retAge||45)+': '+RT(f.coast)+'.':''}${ag==null?' Add your date of birth in Profile to see ages.':''}</p>
    <div class="acts"><button class="btn s" data-act="go" data-to="profile">Change assumptions</button></div></div>
    <div><div class="sm mut">Your corpus (solid) vs FI target rising with inflation (dashed)</div><div class="fig"><svg data-fig="fi" role="img" aria-label="Projected corpus against FI target"></svg></div></div></div></div></section>`}
-  <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Goals vs achievement</h2><button class="btn s p" data-act="addGoal">Add goal</button></div>
-   ${S.goals.length?(()=>{const gs=S.goals.map(g=>({g,c:goalCalc(g),t:goalTerm(g)})).sort((a,b)=>['Short','Medium','Long'].indexOf(a.t)-['Short','Medium','Long'].indexOf(b.t)||(a.g.date<b.g.date?-1:1));
-     const tf=gs.reduce((x,o)=>x+o.c.fv,0),ta=gs.reduce((x,o)=>x+o.c.cur,0);
-     return `<div class="card" style="margin-top:10px"><div class="stat"><div>Goals<b>${gs.length}</b></div><div>Needed (future ₹)<b>${R(tf)}</b></div><div>Achieved<b>${R(ta)}</b></div><div>Overall<b>${pct(ta,tf).toFixed(1)}%</b></div></div>
-     <div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th>Goal</th><th>Term</th><th class="n">Target then</th><th class="n">Achieved</th><th class="n">%</th><th class="n">Need / month</th><th class="n">SIP linked</th><th></th></tr></thead><tbody>
-     ${gs.map(({g,c,t})=>`<tr><td data-l="Goal"><b>${h(g.name)}</b><div class="sm mut">${h(dName(g.date)+' '+g.date.slice(0,4))} · ${R(g.target)} today</div></td><td data-l="Term">${t}</td><td class="n" data-l="Target then">${R(c.fv)}</td><td class="n" data-l="Achieved">${R(c.cur)}</td><td class="n" data-l="%">${c.progress.toFixed(0)}%<div class="bar" style="min-width:60px"><i style="width:${Math.min(100,c.progress).toFixed(0)}%"></i></div></td><td class="n" data-l="Need / month">${R(c.need)}</td><td class="n" data-l="SIP linked">${R(c.sip)}</td><td data-l=""><span class="pill ${c.on?'ok':'hot'}">${c.on?'On track':'Behind'}</span> <button class="btn s" data-act="editGoal" data-id="${h(g.id)}">Edit</button></td></tr>`).join('')}</tbody></table></div>
-     <p class="sm mut">Short ≤ 3 years, medium 3–7, long 7+. Achieved = current value of linked investments plus anything you marked as saved elsewhere.</p></div>`})():'<div class="empty" style="margin-top:10px">List your short, medium and long-term goals (emergency top-up, bike, car, home down payment, wedding, travel) with a cost in today’s rupees.</div>'}</section>
+  <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Goals</h2><button class="btn s p" data-act="${S.plan?'plAddGoal':'addGoal'}">Add goal</button></div>
+   ${goalsSection()}</section>
   ${vPlan()}
   <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Investments</h2><button class="btn s p" data-act="addAcct" data-k="INVEST">Add</button></div>
    <div class="card" style="margin-top:10px"><div class="stat"><div>Invested (cost)<b>${R(p.cost)}</b></div><div>Market value<b>${R(p.value)}</b></div><div>Gain<b class="${p.value-p.cost<0?'bad':'good'}">${R(p.value-p.cost)}</b></div><div>Return<b>${p.cost?pct(p.value-p.cost,p.cost).toFixed(1)+'%':'—'}</b></div></div>
@@ -1148,10 +1144,11 @@ function run(Pin,opt={}){
     /* requirements for this year */
     const efTarget=Math.max(...[0,1].map(k=>A.efMonths*(expensesAt(Math.min(Y,y+k))+em)));const efReq=Math.max(0,efTarget-bal.ef)/Math.max(1,A.efFillMonths);
     const items=[{id:'ef',name:P.emergency.name,pri:PRI[P.emergency.priority]??0,date:age,req:efReq,rec:efReq}];
-    for(const g of goals){if(g.targetAge<=age)continue;const cm=(Math.min(g.targetAge,fiAge)-age)*12,after=(g.targetAge-Math.max(age,Math.min(g.targetAge,fiAge)))*12;
+    const off=y===0?Math.min(11,Math.max(0,P.elapsedM||0)):0;
+    for(const g of goals){if(g.targetAge<=age)continue;const cm=(Math.min(g.targetAge,fiAge)-age)*12-off,after=(g.targetAge-Math.max(age,Math.min(g.targetAge,fiAge)))*12;
       const req=cm>0?requiredSip(g.need.fund,bal[g.id],g.ret,cm,P.timing,0,after):0;items.push({id:g.id,name:g.name,pri:PRI[g.priority]??2,date:g.targetAge,req:isFinite(req)?req:0,rec:isFinite(req)?req:0})}
     let retNeed=null;
-    if(age<fiAge){const corp=retCorpusNeeded(y);const req=requiredSip(corp,bal.ret,retRet,(fiAge-age)*12,P.timing,0,0);
+    if(age<fiAge){const corp=retCorpusNeeded(y);const req=requiredSip(corp,bal.ret,retRet,Math.max(1,(fiAge-age)*12-off),P.timing,0,0);
       if(y>0){const g=incomeGrowthY(y);retStep=retStep*(1+Math.max(0,Math.min(A.stepUp,g))/100)}
       const want=P.retirement.proposedSip?retStep:req;items.push({id:'ret',name:P.retirement.name,pri:PRI[P.retirement.priority]??1,date:fiAge,req,rec:want});retNeed=corp}
     items.sort((a,b)=>a.pri-b.pri||a.date-b.date);
@@ -1318,7 +1315,10 @@ function plActual(P){let linked=0,cur=0;const ids=[];for(const a of P.assets||[]
   const m=curM();let inv=0;for(const t of S.tx){if(t.status!=='POSTED'||mk(t.date)!==m)continue;const ty=t.type==='REVERSAL'?t.ot:t.type;if(ty!=='INVEST'&&!(t.meta||'').startsWith('pf:'))continue;for(const l of t.lines)if(ids.includes(l.a))inv+=(l.dr-l.cr)/100}
   let exp=null;const b=P.baseline;if(b){const mo=Math.max(0,daysBetween(b.date,today())/30.44);const k=Math.floor(mo/12),fr=(mo-12*k)/12;const v0=k===0?b.start:b.path[k-1],v1=b.path[k];if(v0!=null&&v1!=null)exp=v0+(v1-v0)*fr;else if(v0!=null)exp=v0}
   return{linked,cur,inv,exp}}
-function plCompute(){if(S.plan&&!S.plan.baseline)plBaseline(S.plan);const k=JSON.stringify(S.plan);if(plMemo.k===k)return plMemo.v;const P=S.plan;const res=PlanCore.run(P);const fi=PlanCore.fiAgeEstimate(P);
+/* the plan's clock: age from date of birth, and months since the last birthday, so time left shrinks every month */
+function plClock(P){const dob=S.profile.dob;if(!dob)return;const ag=age();if(ag==null)return;if(P.age!==ag){P.age=ag;if(P.fiAge<=ag)P.fiAge=ag+1}
+  const d=pd(dob),n=pd(today());let m=(n.getFullYear()-d.getFullYear())*12+n.getMonth()-d.getMonth();if(n.getDate()<d.getDate())m--;P.elapsedM=((m%12)+12)%12}
+function plCompute(){if(S.plan){goalMigrate(S);plImportAssets(S.plan);plClock(S.plan)}if(S.plan&&!S.plan.baseline)plBaseline(S.plan);const k=JSON.stringify(S.plan);if(plMemo.k===k)return plMemo.v;const P=S.plan;const res=PlanCore.run(P);const fi=PlanCore.fiAgeEstimate(P);
   const v={P,res,fi,ins:PlanCore.insights(P,res,fi),flags:PlanCore.unsupplied(P)};plMemo={k,v};return v}
 function plFromApp(){
   const P=PlanCore.defaults();const ag=age();if(ag!=null)P.age=ag;P.fiAge=Math.max(P.age+1,S.profile.retAge||45);P.maxAge=Math.max(P.fiAge+10,60);
@@ -1329,8 +1329,10 @@ function plFromApp(){
   P.goals=S.goals.map(g=>({id:'ag-'+g.id,name:g.name,cat:'other',targetAge:P.age+Math.max(1,Math.round(daysBetween(today(),g.date)/365.25)),cost:Math.round(g.target/100),infl:g.infl??S.profile.infl,priority:'High',flexible:true}));
   plImportAssets(P);P.scenarios=[{name:'Conservative',o:{infl:(P.a.infl||7)+1,retDelta:-1}},{name:'Base case',o:{}},{name:'Optimistic',o:{retDelta:1}}];return P}
 function plImportAssets(P){
-  P.assets=(P.assets||[]).filter(a=>!String(a.id).startsWith('acc-'));const linked={};for(const g of S.goals)for(const id of g.accts||[])linked[id]='ag-'+g.id;
-  for(const a of active(['INVEST']))P.assets.push({id:'acc-'+a.id,name:a.name,value:Math.round(mv(a)/100),purpose:a.ef?'emergency':linked[a.id]&&P.goals.some(g=>g.id===linked[a.id])?linked[a.id]:'retirement'});
+  P.assets=[];const has=t=>P.goals.some(g=>g.id===t);
+  for(const a of S.accounts){if(a.closed)continue;const t=accGoal(a);
+    if(a.kind==='INVEST')P.assets.push({id:'acc-'+a.id,name:a.name,value:Math.round(Math.max(0,t==='ef'?efPart(a):mv(a))/100),purpose:t==='ef'?'emergency':has(t)?t:'retirement'});
+    else if((a.kind==='BANK'||a.kind==='CASH')&&(t==='ef'||has(t))){const v=accGoalVal(a,t);if(v>0)P.assets.push({id:'acc-'+a.id,name:a.name,value:Math.round(v/100),purpose:t==='ef'?'emergency':t})}}
 }
 const plGet=(o,k)=>k.split('.').reduce((x,p)=>x==null?x:x[p],o);
 const plSet=(o,k,v)=>{const ps=k.split('.');let x=o;for(let i=0;i<ps.length-1;i++){x[ps[i]]=x[ps[i]]||{};x=x[ps[i]]}x[ps.at(-1)]=v};
@@ -1368,6 +1370,7 @@ function plEdit(kind,id,cat){
     if(!String(o.name||'').trim())throw new Error('Give it a name');
     if(kind==='goal'){if(!(o.targetAge>P.age))throw new Error('Target age must be after your current age');if(!(o.cost>0))throw new Error('Enter the goal amount');if(o.cat!=='car'&&o.cat!=='house'){delete o.loan;delete o.house}if(o.loan&&!(o.loan.pct>=0&&o.loan.pct<=95))throw new Error('Loan share is 0–95%')}
     if(kind==='asset'&&P.assets.some(a=>a.id!==o.id&&a.name===o.name&&a.value===o.value))throw new Error('This asset is already listed; each asset can fund only one purpose');
+    if(kind==='asset'&&String(o.id).startsWith('acc-')){const ac=acct(String(o.id).slice(4));if(ac){const t=o.purpose==='emergency'?'ef':P.goals.some(g=>g.id===o.purpose)?o.purpose:'';if(accGoal(ac)!==t){ac.goal=t;ac.efAmt=0;ac.ef=t==='ef'}}}
     if(isNew)arr.push(o);else arr[arr.indexOf(item)]=o;
     if(o.tag)P.supplied[o.tag]=true;if(kind==='goal'&&o.cat==='house'){P.supplied.houseDown=P.supplied.stamp=P.supplied.interiors=true}},del)}
 function plTabs(){return `<div class="chips" style="margin:10px 0 0">${[['rec','Recommendation'],['road','Year-by-year roadmap'],['scen','Scenarios'],['in','Inputs & assumptions']].map(([k,n])=>`<button class="chip" data-act="plTab" data-id="${k}" aria-pressed="${plTab===k}">${n}</button>`).join('')}</div>`}
@@ -1433,7 +1436,7 @@ function plInputs(P){
    ${sec('Household expenses (today)','',P.expenses,x=>`${Rr(x.monthly)}/month · ${x.infl??a.infl}% inflation${x.endsAtHouse?' · stops when the house is bought':''}`,'Add category','expense')}
    ${sec('Life events that change expenses','',P.events,x=>`From age ${x.age}${x.endAge?' to '+x.endAge:''} · +${Rr(x.monthly)}/month in today's money · ${x.infl??a.infl}% inflation`,'Add event','event')}
    ${sec('Goals','<button class="btn s" data-act="plAddGoal">Add goal</button>',P.goals,x=>`${PL_CAT[x.cat]||x.cat} · age ${x.targetAge} · ${RL(x.cost)}${x.isFuture?' (future value)':' today'} · ${x.priority}${x.flexible?' · flexible':' · non-negotiable'}${x.loan?' · '+x.loan.pct+'% loan':''}`,'','goal')}
-   ${sec('Existing investments and savings','<button class="btn s" data-act="plImport">Import from my accounts</button>',P.assets,x=>`${RL(x.value)} · for ${h(pn(x.purpose))}`,'Add','asset')}
+   ${sec('Existing investments and savings (from your linked accounts)','',P.assets,x=>`${RL(x.value)} · for ${h(pn(x.purpose))}`,'','asset')}
    ${sec('Existing loans','',P.loans,x=>`${RL(x.balance)} at ${x.rate}% · EMI ${Rr(x.emi)}`,'Add loan','loan')}
    <div class="card" style="margin-top:10px"><div style="display:flex;gap:8px;align-items:center"><h3 style="flex:1;margin:0">Retirement / financial independence</h3><button class="btn s" data-act="plEdit" data-k="retire">Edit</button></div><p class="sm" style="margin:8px 0 0">Portfolio funds ${P.retirement.pct}% of expenses · withdrawal ${P.retirement.wr??a.wr}% · return ${P.retirement.ret??a.retRet}% · proposed SIP ${Rr(P.retirement.proposedSip)} · ${P.retirement.priority}${P.retirement.clearLoans?' · clears loans at FI':''}</p></div>
    <div class="card" style="margin-top:10px"><div style="display:flex;gap:8px;align-items:center"><h3 style="flex:1;margin:0">Assumptions</h3><button class="btn s" data-act="plEdit" data-k="assump">Edit</button></div><p class="sm" style="margin:8px 0 0">Inflation ${a.infl}% · returns: long-term ${a.retRet}%, medium ${a.midRet}%, short-term ${a.shortRet}%, house fund ${a.houseRet}% · home loan ${a.homeRate}% / ${a.homeTenure} yrs · car loan ${a.carRate}% / ${a.carTenure} yrs · emergency fund ${a.efMonths} months · withdrawal ${a.wr}% · home EMI limit ${a.emiCap}% · SIP step-up up to ${a.stepUp}%/yr</p></div>
@@ -1473,6 +1476,80 @@ function plSlide(){const P=S.plan;if(!P)return;const v=plSlideVals();plSl=true;
 function plWealthFi(){const {P,res,fi}=plCompute();const A=plActual(P);const R0=res.retirement;
   return `<section class="sec"><h2>Financial independence</h2><div class="card"><div class="stat"><div>Projected FI age<b>${fi.age??'after '+P.maxAge}</b></div><div>Target age<b>${P.fiAge}</b></div><div>Corpus needed at ${P.fiAge}<b>${RL(R0.corpusNeeded)}</b></div><div>Projected at ${P.fiAge}<b>${RL(R0.projected)}</b></div><div>Retirement corpus now<b>${RL(A.cur)}</b></div></div>
    <p class="sm mut">From your financial plan: portfolio covers ${P.retirement.pct}% of expenses at a ${P.retirement.wr??P.a.wr}% withdrawal rate, with loans outstanding at FI added. Your home is not counted.</p><div class="acts"><button class="btn s p" data-act="go" data-to="fiplan">Open financial plan</button></div></div></section>`}
+
+/* ---------- goals: one list, accounts earmarked to goals, emergency fund from tagged accounts ---------- */
+const isGoalTag=t=>!!t&&t!=='ef'&&t!=='ret';
+const accGoal=a=>a.goal||(a.ef?'ef':'');
+function efPart(a){if(a.closed||accGoal(a)!=='ef')return 0;const v=Math.max(0,a.kind==='INVEST'?mv(a):bal(a));return a.efAmt&&a.kind!=='INVEST'?Math.min(a.efAmt,v):v}
+const efTagged=()=>S.accounts.some(a=>!a.closed&&accGoal(a)==='ef');
+function efValue(){let v=0;for(const a of S.accounts)v+=efPart(a);return v}
+function goalList(){return S.plan?S.plan.goals.map(g=>({id:g.id,name:g.name})):S.goals.map(g=>({id:g.id,name:g.name}))}
+const goalName=id=>id==='ef'?'Emergency fund':!id||id==='ret'?'Retirement / FI':(goalList().find(g=>g.id===id)||{}).name||'Retirement / FI';
+/* accounts counted towards a goal; retirement = investments not earmarked for anything else */
+function accountsFor(id){return S.accounts.filter(a=>!a.closed&&(id==='ret'?a.kind==='INVEST'&&!accGoal(a):['INVEST','BANK','CASH'].includes(a.kind)&&accGoal(a)===id))}
+const accGoalVal=(a,id)=>id==='ef'?efPart(a):Math.max(0,mv(a));
+function goalSips(id){const ids=new Set(accountsFor(id).filter(a=>a.kind==='INVEST').map(a=>a.id));return S.sips.filter(s=>s.on&&ids.has(s.to)).reduce((x,s)=>x+s.amt,0)}
+/* data migration: old goal links (goal.accts, account.ef) become account.goal; with a plan, Wealth goals join the plan's goal list */
+function goalMigrate(o){
+  for(const a of o.accounts){if(a.goal==null)a.goal=a.ef?'ef':'';}
+  if(o.plan&&!o.plan.goalSync){for(const x of o.plan.assets||[]){if(!String(x.id).startsWith('acc-'))continue;const a=o.accounts.find(y=>y.id===String(x.id).slice(4));if(!a||a.goal)continue;a.goal=x.purpose==='emergency'?'ef':o.plan.goals.some(g=>g.id===x.purpose)?x.purpose:'';a.ef=a.goal==='ef'}o.plan.goalSync=true}
+  for(const g of o.goals||[])for(const id of g.accts||[]){const a=o.accounts.find(x=>x.id===id);if(a&&!a.goal)a.goal=g.id}
+  for(const g of o.goals||[]){delete g.accts;delete g.saved}
+  if(o.plan&&!o.plan.mapOnly){o.plan.assets=(o.plan.assets||[]).filter(x=>String(x.id).startsWith('acc-'));o.plan.baseline=null;o.plan.mapOnly=true}
+  if(o.plan&&(o.goals||[]).length){const P=o.plan;const ag=P.age||25;
+    for(const g of o.goals){let pg=P.goals.find(x=>x.id==='ag-'+g.id)||P.goals.find(x=>x.name.trim().toLowerCase()===g.name.trim().toLowerCase());
+      if(!pg){const yrs=Math.max(1,Math.round((new Date(g.date)-new Date())/315576e5));pg={id:'ag-'+g.id,name:g.name,cat:'other',targetAge:ag+yrs,cost:Math.round(g.target/100),infl:g.infl??o.profile.infl,priority:'High',flexible:true};if(g.ret!=null)pg.ret=g.ret;P.goals.push(pg)}
+      for(const a of o.accounts)if(a.goal===g.id)a.goal=pg.id;
+}
+    o.goals=[]}
+  if(o.plan)for(const a of o.accounts)if(isGoalTag(a.goal)&&!o.plan.goals.some(g=>g.id===a.goal))a.goal='';
+}
+/* the dropdown shown in the account form */
+function goalSel(a,kind){const t=a?accGoal(a):'';const gs=goalList();
+  if(kind==='INVEST')return `<label>Earmarked for<select name="goal">${opt([['','Retirement / FI (default)'],['ef','Emergency fund'],...gs.map(g=>[g.id,g.name])],t)}</select></label>`;
+  const v=t==='ef'?(a?.efAmt?'ef-amt':'ef'):t;
+  return `<label>Earmarked for<select name="goal" data-act="goalSelCh">${opt([['','Nothing: day-to-day money'],['ef','Emergency fund: whole balance'],['ef-amt','Emergency fund: a fixed amount'],...gs.map(g=>[g.id,'Goal: '+g.name])],v)}</select></label>
+   <label class="efamt" ${v==='ef-amt'?'':'hidden'}>Amount kept as emergency fund (₹)<input name="efAmt" inputmode="decimal" value="${a?.efAmt?a.efAmt/100:''}"></label>`}
+function goalSave(x,fd){if(!['INVEST','BANK','CASH'].includes(x.kind)||fd.goal==null)return;let t=fd.goal||'';x.efAmt=0;
+  if(t==='ef-amt'){x.efAmt=amt(fd.efAmt,'Enter the amount kept as emergency fund');t='ef'}
+  x.goal=t;x.ef=t==='ef'}
+/* one row per goal for Wealth: emergency fund, each goal, retirement; amounts in paise */
+function goalRows(){
+  const yr=+today().slice(0,4);
+  if(S.plan){const{P,res}=plCompute();const out=[];
+    for(const r of res.rows){const g=P.goals.find(x=>x.id===r.id);const yrs=Math.max(0,r.targetAge-P.age);const disc=Math.pow(1+(P.a.infl||6)/100,yrs);
+      let td;if(r.cat==='emergency')td=r.target;else if(r.cat==='retirement')td=r.target/disc;else{const n=r.need;td=g&&!g.isFuture&&n&&n.price?r.target*g.cost/n.price:r.target/Math.pow(1+((g&&g.infl)??P.a.infl??6)/100,yrs)}
+      const id=r.id;const ok=r.cat==='emergency'?r.status==='Complete':r.status.startsWith('On track');
+      out.push({id,name:r.name,cat:r.cat,when:r.cat==='emergency'?'Keep topped up':r.cat==='retirement'?'At FI age '+r.targetAge+' ('+(yr+yrs)+')':'Age '+r.targetAge+' ('+(yr+yrs)+')',
+        today:Math.round(td*100),future:Math.round(r.target*100),cur:Math.round(r.existing*100),req:Math.round(r.required*100),sug:Math.round(r.recommended*100),sip:goalSips(id),
+        status:r.status,ok,edit:r.cat==='retirement'?'data-act="plEdit" data-k="retire"':r.cat==='emergency'?'data-act="plEdit" data-k="assump"':`data-act="plEdit" data-k="goal" data-id="${h(id)}"`})}
+    return out}
+  const p=S.profile,exp=avgExp(),out=[];const efT=exp*(p.efMonths||6),efC=efValue();
+  out.push({id:'ef',name:'Emergency fund',cat:'emergency',when:'Keep topped up',today:efT,future:efT,cur:efC,req:Math.round(Math.max(0,efT-efC)/6),sug:null,sip:goalSips('ef'),status:efC>=efT?'Complete':'Building',ok:efC>=efT,edit:'data-act="settings"'});
+  for(const g of [...S.goals].sort((a,b)=>a.date<b.date?-1:1)){const c=goalCalc(g);out.push({id:g.id,name:g.name,cat:'other',when:dName(g.date)+' '+g.date.slice(0,4),today:g.target,future:Math.round(c.fv),cur:c.cur,req:c.need,sug:null,sip:c.sip,status:c.on?'On track':'Behind',ok:c.on,edit:`data-act="editGoal" data-id="${h(g.id)}"`})}
+  const f=fi(),ag=age();const yrs=ag!=null?Math.max(1,(p.retAge||45)-ag):20;const fut=f.target*Math.pow(1+(p.infl||6)/100,yrs);const r=(p.ret||11)/1200,n=yrs*12;const gap=Math.max(0,fut-f.corpus*Math.pow(1+r,n));
+  out.push({id:'ret',name:'Retirement / FI',cat:'retirement',when:'At FI age '+(p.retAge||45),today:f.target,future:Math.round(fut),cur:f.corpus,req:Math.round(r>0?gap*r/(Math.pow(1+r,n)-1):gap/n),sug:null,sip:goalSips('ret'),status:f.fiAge!=null&&f.fiAge<=(p.retAge||45)?'On track':'Behind',ok:f.fiAge!=null&&f.fiAge<=(p.retAge||45),edit:'data-act="settings"'});
+  return out}
+function goalsSection(){
+  const rows=goalRows();const tT=rows.reduce((x,g)=>x+g.today,0),tF=rows.reduce((x,g)=>x+g.future,0),tC=rows.reduce((x,g)=>x+g.cur,0);
+  const manual=S.plan?(S.plan.assets||[]).filter(a=>!String(a.id).startsWith('acc-')&&+a.value>0):[];
+  const card=g=>{const pf=pct(g.cur,g.future),pt=pct(g.cur,g.today);const acc=g.id==='ret'?[]:accountsFor(g.id);
+    return `<div class="gcard"><div class="gh"><div style="flex:1;min-width:0"><b>${h(g.name)}</b><div class="sm mut">${h(g.when)}</div></div>${g.future>0?`<span class="pill ${g.ok?'ok':'hot'}">${h(g.status)}</span>`:''}</div>
+     ${g.future>0?`<div class="bar" style="margin-top:8px"><i style="width:${Math.min(100,pf).toFixed(1)}%"></i></div>
+     <div class="sm" style="margin-top:6px">Saved <b>${R(g.cur)}</b> · ${pf.toFixed(0)}% of the inflation-adjusted amount · ${pt.toFixed(0)}% in today’s ₹</div>`:`<div class="sm" style="margin-top:6px">Saved <b>${R(g.cur)}</b> · no target yet: it’s set from your average monthly spending once you have about a month of entries.</div>`}
+     <div class="gk"><div>Required, today’s ₹<b>${R(g.today)}</b></div><div>Required, inflation-adjusted${g.cat==='emergency'?'':' (on the date)'}<b>${R(g.future)}</b></div>
+      <div>Monthly required<b>${R(g.req)}</b></div>${g.sug!=null?`<div>Monthly suggested<b>${R(g.sug)}</b></div>`:''}<div>SIPs running now<b>${R(g.sip)}</b></div></div>
+     <div class="sm mut" style="margin-top:6px">${g.id==='ret'?'Counts every investment not earmarked for another goal.':acc.length?'Linked: '+acc.map(a=>h(a.name)+(g.id==='ef'&&a.efAmt&&a.kind!=='INVEST'?' ('+R(efPart(a))+')':'')).join(', '):'Nothing linked yet.'}</div>
+     <div class="acts" style="margin-top:6px">${g.id==='ret'?'':`<button class="btn s" data-act="goalLink" data-id="${h(g.id)}">Link accounts</button>`}<button class="btn s" ${g.edit}>Edit</button></div></div>`};
+  return `<div class="card" style="margin-top:10px"><div class="stat"><div>Needed, today’s ₹<b>${R(tT)}</b></div><div>Needed, inflation-adjusted<b>${R(tF)}</b></div><div>Saved<b>${R(tC)}</b></div><div>Overall<b>${pct(tC,tF).toFixed(0)}%</b></div></div></div>
+   ${false?`<div><p> ${manual.map(a=>h(a.name)+' '+RL(+a.value)).join(', ')}. If that’s the same money as your linked accounts, it’s counted twice.</p><div class="acts" style="margin-top:6px"><button class="btn s" data-act="goalDropManual">Remove hand-typed amounts</button></div></div>`:''}
+   ${rows.map(card).join('')}
+   <p class="sm mut">Inflation-adjusted = what the goal will cost on its date. For a house or car bought with a loan, it’s the part paid from savings. Monthly required = the level amount from now to the date that fully funds it${S.plan?'; suggested = what fits your budget after higher-priority goals (Financial plan)':'. Set up More → Financial plan to get suggested amounts that fit your budget'}.</p>`}
+function goalLinkSheet(id){const list=S.accounts.filter(a=>!a.closed&&['INVEST','BANK','CASH'].includes(a.kind));
+  openSheet('Link to '+goalName(id),`<p class="sm mut" style="margin:0">Each account counts towards one goal. Ticking one already linked elsewhere moves it here.${id==='ef'?' To keep only part of a bank account as emergency fund, set the amount in that account’s Edit form.':' A bank account linked to a goal counts with its whole balance.'}</p>
+   ${list.map(a=>{const t=accGoal(a);return `<label class="ck"><input type="checkbox" name="l_${h(a.id)}" ${t===id?'checked':''}> ${h(a.name)} <span class="sm mut">${R(Math.max(0,mv(a)))}${t&&t!==id?' · now: '+h(goalName(t)):''}</span></label>`}).join('')||'<span class="sm mut">Add accounts first.</span>'}`,fd=>{
+    for(const a of list){const on=!!fd['l_'+a.id],was=accGoal(a)===id;if(on&&!was){a.goal=id;a.efAmt=0}else if(!on&&was){a.goal='';a.efAmt=0}a.ef=accGoal(a)==='ef'}
+    audit('link goal',goalName(id));changed()})}
 
 /* ---------- sheets & forms ---------- */
 let sheetSubmit=null,lastFocus=null;
@@ -1583,8 +1660,8 @@ function postOpening(x,ob,od,bl){
 function acctForm(k,a){
   const kind=a?.kind||k||'BANK';const isNew=!a;
   const kindSel=isNew?`<label>Type<select name="kind" data-act="kindSel">${opt(Object.entries(KIND).filter(x=>x[0]!=='RECEIVABLE'),kind)}</select></label>`:(['BANK','CASH','OTHER'].includes(kind)?`<label>Type<select name="kind2">${opt([['BANK','Bank account'],['CASH','Cash'],['OTHER','Other asset (wallet, deposit, loan given)']],kind)}</select></label>`:'');
-  const ex={BANK:`<div class="two"><label>Bank<input name="bank" value="${h(a?.bank||'')}"></label><label>Last 4 digits<input name="last4" inputmode="numeric" maxlength="4" value="${h(a?.last4||'')}"></label></div><label>Minimum balance (₹)<input name="minBal" inputmode="decimal" value="${a?.minBal?a.minBal/100:''}"></label>`,
-   CASH:'',
+  const ex={BANK:`<div class="two"><label>Bank<input name="bank" value="${h(a?.bank||'')}"></label><label>Last 4 digits<input name="last4" inputmode="numeric" maxlength="4" value="${h(a?.last4||'')}"></label></div><label>Minimum balance (₹)<input name="minBal" inputmode="decimal" value="${a?.minBal?a.minBal/100:''}"></label>${goalSel(a,'BANK')}`,
+   CASH:goalSel(a,'CASH'),
    CARD:`<div class="two"><label>Bank<input name="bank" value="${h(a?.bank||'')}"></label><label>Last 4 digits<input name="last4" inputmode="numeric" maxlength="4" value="${h(a?.last4||'')}"></label></div>
      <label>Shares its credit limit with<select name="share"><option value="">No, it has its own limit</option>${active(['CARD']).filter(c=>!c.share&&c.id!==a?.id).map(c=>`<option value="${h(c.id)}" ${a?.share===c.id?'selected':''}>${h(c.name)}</option>`).join('')}</select></label>
      <label>Credit limit (₹) — leave blank if shared<input name="limit" inputmode="decimal" value="${a?.limit?a.limit/100:''}"></label>
@@ -1595,7 +1672,7 @@ function acctForm(k,a){
      <div class="two"><label>FD/RD start date<input type="date" name="fdStart" value="${h(a?.fdStart||'')}"></label><label>FD/RD interest<select name="fdPay">${opt([['C','Reinvested (cumulative)'],['P','Paid out to my bank (FD)'],['M','I’ll update the value myself']],a?.fdPay||'C')}</select></label></div>
      <div class="two"><label>RD monthly instalment (₹)<input name="rdAmt" inputmode="decimal" value="${a?.rdAmt?a.rdAmt/100:''}"></label>${a?'':`<label>RD paid from (adds a monthly SIP)<select name="rdFrom"><option value="">Don’t add</option>${aOpts(['BANK'])}</select></label>`}</div>
      <p class="sm mut" style="margin:0">FD or RD with rate and start date: the current value grows automatically (quarterly compounding; simple interest for FDs of 6 months or less) and stops at maturity. “Invested” is the FD principal, or for an RD the instalments paid so far. Mark each RD instalment paid like a SIP.</p>
-     <label class="ck"><input type="checkbox" name="ef" ${a?.ef?'checked':''}> Part of my emergency fund (liquid fund / FD)</label>
+     ${goalSel(a,'INVEST')}
      <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>`,
    LOAN:`<div class="two"><label>Interest rate %<input name="rate" type="number" step="0.01" required value="${h(a?.rate||'')}"></label><label>EMI (₹)<input name="emi" inputmode="decimal" required value="${a?.emi?a.emi/100:''}"></label></div>`,
    OTHER:''};
@@ -1608,7 +1685,8 @@ function acctForm(k,a){
     if(x.kind==='BANK'||x.kind==='CARD'){x.bank=(fd.bank||'').trim().slice(0,40);x.last4=last4(fd.last4)}
     if(x.kind==='BANK')x.minBal=optAmt(fd.minBal);
     if(x.kind==='CARD'){x.share=fd.share&&acct(fd.share)&&fd.share!==x.id?fd.share:'';if(x.share&&S.accounts.some(c=>c.share===x.id))throw new Error('Other cards already share this card’s limit; link them to one main card instead');x.limit=x.share?optAmt(fd.limit):amt(fd.limit,'Enter the credit limit');x.stmtDay=+fd.stmtDay;x.dueDay=+fd.dueDay;if(!(x.stmtDay>=1&&x.stmtDay<=31&&x.dueDay>=1&&x.dueDay<=31))throw new Error('Days must be 1–31');x.fee=optAmt(fd.fee);x.points=(fd.points||'').replace(/\D/g,'').slice(0,9)}
-    if(x.kind==='INVEST'){x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.fdStart=fd.fdStart||'';x.fdPay=fd.fdPay||'C';x.rdAmt=fd.rdAmt?amt(fd.rdAmt,'Check the RD instalment'):'';if(x.cls==='RD'&&x.fdPay==='C'&&x.rate&&!x.rdAmt)throw new Error('Enter the RD monthly instalment, or set interest to “I’ll update the value myself”');if(x.cls==='FD'&&x.fdStart&&x.maturity&&x.maturity<=x.fdStart)throw new Error('Maturity must be after the deposit date');x.ef=!!fd.ef}
+    if(x.kind==='INVEST'){x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.fdStart=fd.fdStart||'';x.fdPay=fd.fdPay||'C';x.rdAmt=fd.rdAmt?amt(fd.rdAmt,'Check the RD instalment'):'';if(x.cls==='RD'&&x.fdPay==='C'&&x.rate&&!x.rdAmt)throw new Error('Enter the RD monthly instalment, or set interest to “I’ll update the value myself”');if(x.cls==='FD'&&x.fdStart&&x.maturity&&x.maturity<=x.fdStart)throw new Error('Maturity must be after the deposit date')}
+    goalSave(x,fd);
     if(x.kind==='LOAN'){x.rate=+fd.rate;if(!(x.rate>=0&&x.rate<60))throw new Error('Check the rate');x.emi=amt(fd.emi,'Enter the EMI')}
     if(!isNew){x.closed=!!fd.closed;if(fd.kind2&&['BANK','CASH','OTHER'].includes(fd.kind2)&&['BANK','CASH','OTHER'].includes(x.kind))x.kind=fd.kind2;
       if(!x.sys&&fd.eopen!=null){const op=openingOf(x);const nv=optAmt(fd.eopen),nd=fd.eopenDate||op.date||today(),nb=x.kind==='CARD'?optAmt(fd.ebilled):0;
@@ -1870,10 +1948,10 @@ function goalForm(g){
   openSheet(g?'Edit goal':'Add goal',`<label>Goal<input name="name" required maxlength="60" value="${h(g?.name||'')}" placeholder="e.g. Car, home down payment"></label>
    <div class="two"><label>Cost in today’s ₹<input name="target" inputmode="decimal" required value="${g?g.target/100:''}"></label><label>Target date<input type="date" name="date" required value="${h(g?.date||'')}"></label></div>
    <div class="two"><label>Inflation %<input name="infl" type="number" step="0.1" value="${h(g?.infl??S.profile.infl)}"></label><label>Expected return % (blank = by horizon)<input name="ret" type="number" step="0.1" value="${h(g?.ret??'')}"></label></div>
-   <fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px"><legend class="sm mut">Investments earmarked for this goal</legend>${active(['INVEST','BANK']).map(a=>`<label class="ck"><input type="checkbox" name="acc_${h(a.id)}" ${(g?.accts||[]).includes(a.id)?'checked':''}> ${h(a.name)}</label>`).join('')||'<span class="sm mut">Add investment accounts first.</span>'}</fieldset>
-   <label>Already saved elsewhere for this (₹, optional)<input name="saved" inputmode="decimal" value="${g?.saved?g.saved/100:''}"></label><p class="sm mut" style="margin:0">Earmarked investments are left out of your FI corpus so nothing is counted twice.</p>${g?'<button type="button" class="btn s d" data-act="delGoal" data-id="'+h(g.id)+'">Delete goal</button>':''}`,fd=>{
+   <fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px"><legend class="sm mut">Investments earmarked for this goal</legend>${active(['INVEST','BANK']).map(a=>`<label class="ck"><input type="checkbox" name="acc_${h(a.id)}" ${g&&accGoal(a)===g.id?'checked':''}> ${h(a.name)}</label>`).join('')||'<span class="sm mut">Add investment accounts first.</span>'}</fieldset>
+   <p class="sm mut" style="margin:0">Progress counts only the accounts linked here. Linked accounts are left out of your FI corpus so nothing is counted twice.</p>${g?'<button type="button" class="btn s d" data-act="delGoal" data-id="'+h(g.id)+'">Delete goal</button>':''}`,fd=>{
     const x=g||{id:uid()};x.name=need(fd.name.trim(),'Name the goal');x.target=amt(fd.target);x.date=need(fd.date,'Pick a date');if(x.date<=today())throw new Error('Pick a future date');
-    x.infl=fd.infl===''?S.profile.infl:+fd.infl;x.ret=fd.ret===''?undefined:+fd.ret;x.accts=Object.keys(fd).filter(k=>k.startsWith('acc_')).map(k=>k.slice(4));x.saved=optAmt(fd.saved);
+    x.infl=fd.infl===''?S.profile.infl:+fd.infl;x.ret=fd.ret===''?undefined:+fd.ret;const sel=new Set(Object.keys(fd).filter(k=>k.startsWith('acc_')).map(k=>k.slice(4)));for(const a of S.accounts){if(sel.has(a.id)){a.goal=x.id;a.efAmt=0;a.ef=false}else if(a.goal===x.id)a.goal=''}delete x.saved;
     if(!g)S.goals.push(x);audit(g?'edit goal':'add goal',x.name);changed();
   });
 }
@@ -1935,7 +2013,7 @@ document.addEventListener('click',e=>{
    recon:()=>reconSheet(id),
    payCard:()=>{const a=acct(id),c=cardInfo(a);addTx('CARD_PAY',{to:id,amt:c.remaining||c.out,desc:a.name+' bill'})},
    mv:()=>{const a=acct(id);if(fdValue(a)!=null)return openSheet('Value · '+a.name,`<p style="margin:0">This holding’s value is worked out automatically: <b>${R(fdValue(a))}</b> today${a.maturity&&a.cls==='FD'?', '+R(fdValue(a,a.maturity))+' at maturity on '+h(dName(a.maturity)+' '+a.maturity.slice(0,4)):''}.</p><p class="sm mut" style="margin:0">To type your own figure instead, tap Edit and set “FD/RD interest” to “I’ll update the value myself”.</p>`,null);openSheet('Market value · '+a.name,`<label>Current value (₹)<input name="mv" inputmode="decimal" required value="${a.mv!=null?a.mv/100:''}"></label><p class="sm mut" style="margin:0">From your fund app, or units × NAV. Invested cost (${RT(bal(a))}) is not changed.</p>`,fd=>{const v=toP(fd.mv);if(!(v>=0))throw new Error('Enter value');a.mv=v;a.mvDate=today();audit('market value',a.name+' '+RT(v));changed()})},
-   addGoal:()=>goalForm(),editGoal:()=>goalForm(S.goals.find(g=>g.id===id)),delGoal:()=>{S.goals=S.goals.filter(g=>g.id!==id);audit('delete goal',id);changed();closeSheet();render()},
+   addGoal:()=>goalForm(),editGoal:()=>goalForm(S.goals.find(g=>g.id===id)),delGoal:()=>{S.goals=S.goals.filter(g=>g.id!==id);for(const a of S.accounts)if(a.goal===id)a.goal='';audit('delete goal',id);changed();closeSheet();render()},
    addSip:()=>sipForm(),editSip:()=>sipForm(S.sips.find(s=>s.id===id)),
    sipDo:()=>{const s=S.sips.find(x=>x.id===id);const m=curM();const sch=onDay(+m.slice(0,4),+m.slice(5)-1,s.day);addTx('INVEST',{to:s.to,from:s.from,amt:s.amt,desc:'SIP · '+s.name,date:sch>today()?today():sch,meta:'sip:'+s.id+':'+m,title:'SIP paid'})},
    addSub:()=>subForm(),editSub:()=>subForm(S.subs.find(s=>s.id===id)),
@@ -1987,9 +2065,10 @@ document.addEventListener('click',e=>{
    camsSample:()=>{camsRows=parseStatements(SAMPLE_STMT());mapRows();renderCams()},
    plSlApply:()=>{if(!S.plan)return;const v=plSlideVals();S.plan=plSlideApply(S.plan,v);plSl=false;plMemo.k=null;changed();render();toast('Plan updated')},plSlReset:()=>{plSl=false;render()},plBase:()=>{plBaseline(S.plan);plMemo.k=null;changed();render();toast('Tracking from today')},
    plTab:()=>{plTab=id;plOpen=null;render()},plRow:()=>{plOpen=plOpen===id?null:id;render()},plEdit:()=>plEdit(b.dataset.k,id||null),
+   goalLink:()=>goalLinkSheet(id),goalSelCh:()=>{},goalDropManual:()=>confirmSheet('Remove the hand-typed amounts from your plan? Your linked accounts stay as they are.',()=>{S.plan.assets=S.plan.assets.filter(a=>String(a.id).startsWith('acc-'));plMemo.k=null;changed()},'Remove'),
    plAddGoal:()=>openSheet('Add a goal',`<p class="sm mut" style="margin:0">Pick a type; the form adapts (car and house add loan and purchase costs).</p><div class="menu">${Object.entries(PL_CAT).map(([k,n])=>`<button type="button" data-act="plNewGoal" data-id="${k}"><b>${h(n)}</b></button>`).join('')}</div>`,null),
    plNewGoal:()=>plEdit('goal',null,id),
-   plDel:()=>{const k=b.dataset.k,list={income:'incomes',expense:'expenses',event:'events',asset:'assets',loan:'loans',goal:'goals'}[k];confirmSheet('Delete this '+k+' from the plan?',()=>{S.plan[list]=S.plan[list].filter(x=>x.id!==id);if(k==='goal')for(const a of S.plan.assets)if(a.purpose===id)a.purpose='wealth';plMemo.k=null;changed()},'Delete')},
+   plDel:()=>{const k=b.dataset.k,list={income:'incomes',expense:'expenses',event:'events',asset:'assets',loan:'loans',goal:'goals'}[k];confirmSheet('Delete this '+k+' from the plan?',()=>{S.plan[list]=S.plan[list].filter(x=>x.id!==id);if(k==='goal'){for(const a of S.plan.assets)if(a.purpose===id)a.purpose='wealth';for(const a of S.accounts)if(a.goal===id)a.goal=''}plMemo.k=null;changed()},'Delete')},
    plImport:()=>{plImportAssets(S.plan);plMemo.k=null;changed();render();toast('Investments imported; check what each is earmarked for')},
    plExample:()=>{const go2=()=>{S.plan=PlanCore.exampleCase();plBaseline(S.plan);plTab='rec';plMemo.k=null;changed();render()};if(S.plan)confirmSheet('Replace your plan with the worked example?',go2,'Replace');else go2()},
    plFromApp:()=>{const go2=()=>{S.plan=plFromApp();plBaseline(S.plan);plTab='in';plMemo.k=null;changed();render();toast('Plan started from your data; confirm each section')};if(S.plan)confirmSheet('Rebuild the plan from your app data? Your plan edits are replaced.',go2,'Rebuild');else go2()},
@@ -2001,6 +2080,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.plsl!=null){plSlide();return}if(e.target.name==='amt'&&$('#balPrev'))balPreview();if(e.target.id==='q'){q=e.target.value;const pos=e.target.selectionStart;render();const n=$('#q');n.focus();n.setSelectionRange(pos,pos)}});
 document.addEventListener('change',e=>{if(e.target.closest&&e.target.closest('#sf')&&!String(e.target.name||'').startsWith('inOpen_'))setTimeout(refreshInOpen,0);
   if(e.target.dataset.act==='insType'){insToggle();return}
+  if(e.target.dataset.act==='goalSelCh'){const l=$('#sf .efamt');if(l)l.hidden=e.target.value!=='ef-amt';return}
   if(e.target.id==='actAcc'){actAcc=e.target.value;render();return}
   if(e.target.id==='accMore'&&e.target.value){$('#sf [name=from]').value=e.target.value;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'));balPreview()}
   if(e.target.id==='catMore'&&e.target.value){$('#sf [name=cat]').value=e.target.value;document.querySelectorAll('#catRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'))}
@@ -2016,7 +2096,7 @@ document.addEventListener('submit',e=>{if(e.target.id==='profForm'){e.preventDef
   p.monthlyInvest=optAmt(fd.monthlyInvest);p.daRate=optAmt(fd.daRate);p.kmRate=optAmt(fd.kmRate);p.expOverride=optAmt(fd.expOverride);audit('profile','updated');changed();toast('Saved');render()}catch(er){$('#perr').textContent=er.message}}},true);
 
 function migrate(o){o.claims=o.claims||[];o.plan=o.plan||null;o.cardEmis=o.cardEmis||[];o.tds=o.tds||{};o.checkins=o.checkins||{};o.ai=o.ai||{};const p=o.profile;if(p.daRate==null)p.daRate=120000;if(p.kmRate==null)p.kmRate=800;if(p.aiOn==null)p.aiOn=false;
-  for(const[n,k]of[['Untracked spending','EXP'],['Allowances','INC'],['Unreimbursed work','EXP'],['Capital gains','INC'],['Loan interest','EXP'],['Salary','INC'],['Other income','INC'],['Insurance premium','EXP'],['Card EMI interest','EXP'],['Fees & charges','EXP']])if(!o.cats.some(c=>c.name===n&&c.kind===k))o.cats.push({id:(k==='INC'?'i':'e')+uid(),name:n,kind:k,budget:0});return o}
+  for(const[n,k]of[['Untracked spending','EXP'],['Allowances','INC'],['Unreimbursed work','EXP'],['Capital gains','INC'],['Loan interest','EXP'],['Salary','INC'],['Other income','INC'],['Insurance premium','EXP'],['Card EMI interest','EXP'],['Fees & charges','EXP']])if(!o.cats.some(c=>c.name===n&&c.kind===k))o.cats.push({id:(k==='INC'?'i':'e')+uid(),name:n,kind:k,budget:0});goalMigrate(o);return o}
 function validState(o){return o&&o.v===1&&Array.isArray(o.accounts)&&Array.isArray(o.tx)&&Array.isArray(o.cats)&&o.profile&&typeof o.profile==='object'}
 
 /* ---------- lock screen / setup ---------- */
