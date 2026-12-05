@@ -586,11 +586,11 @@ function safeToSpend(){
   const fp=[1,2,3].map(i=>monthStats(monthAdd(m,-i)).fixed).filter(v=>v>0);const fixed=Math.max(fp.length?Math.round(fp.reduce((a,b)=>a+b,0)/fp.length):0,cm.fixed);
   const varSpent=Math.max(0,cm.exp-cm.fixed);const pool=inc-inv-fixed;const left=pool-varSpent;const[y,mm]=m.split('-').map(Number);const dl=dim(y,mm-1)-(+today().slice(8))+1;
   // never more than the money actually there: bank + cash, minus what all cards owe now (billed + unbilled; future EMI principal excluded), minus SIPs and bills still due this month
-  const me=onDay(y,mm-1,31);const cashIn=active(['BANK','CASH']).reduce((x,a)=>x+Math.max(0,bal(a)-(a.minBal||0)),0);
+  const me=onDay(y,mm-1,31);let held=0;const cashIn=active(['BANK','CASH']).reduce((x,a)=>{const b=Math.max(0,bal(a)),r=Math.min(b,(a.minBal||0)+efPart(a));held+=r;return x+b-r},0);
   const cardDue=active(['CARD']).reduce((x,a)=>{const c=cardInfo(a);return x+Math.max(0,c.remaining)+Math.max(0,c.unbilled)},0);
   const due=S.sips.filter(s=>s.on&&!sipDone(s,m)).reduce((x,s)=>x+s.amt,0)+S.subs.filter(s=>s.on&&s.next<=me).reduce((x,s)=>x+s.amt,0);
   const cashLeft=cashIn-cardDue-due;const budgetLeft=left;const cap=cashLeft<budgetLeft;const L=cap?cashLeft:budgetLeft;
-  return{inc,usedAvg:!cm.inc,inv,fixed,varSpent,pool,left:L,budgetLeft,cashLeft,cashIn,cardDue,due,cap,perDay:L/dl,dl};
+  return{inc,usedAvg:!cm.inc,inv,fixed,varSpent,pool,left:L,budgetLeft,cashLeft,cashIn,held,cardDue,due,cap,perDay:L/dl,dl};
 }
 function vHome(){
   const p=position(),cm=monthStats(curM()),lm=monthStats(monthAdd(curM(),-1)),hl=health(),ins=insights(),up=upcoming(),f=fi();
@@ -601,7 +601,7 @@ function vHome(){
    <div><div class="sm">Safe to spend in ${h(mName(curM()).split(' ')[0])}</div><div class="safe ${sf.left<0?'bad':''}">${R(sf.left)}</div>
    <div class="sm">${sf.left>=0?'About <b class="amt">'+h(RT(sf.perDay))+'</b> a day for the next '+sf.dl+' days':'Over plan by '+R(-sf.left)+' this month'}</div>
    <div class="bar" style="margin-top:12px;height:9px"><i class="${sf.left<0?'o':''}" style="width:${sf.pool>0?Math.min(100,sf.varSpent/sf.pool*100).toFixed(0):100}%"></i></div>
-   <div class="brk"><span>Income ${R(sf.inc)}${sf.usedAvg?' (avg)':''}</span><span>− Investing ${R(sf.inv)}</span><span>− Bills ${R(sf.fixed)}</span><span>− Spent ${R(sf.varSpent)}</span></div>${sf.cap?`<div class="sm" style="margin-top:6px;opacity:.9">Capped by money in hand, not the budget (${R(sf.budgetLeft)}):</div><div class="brk"><span>Banks ${R(sf.cashIn)}</span><span>− Card dues ${R(sf.cardDue)}</span><span>− SIPs & bills due ${R(sf.due)}</span></div>`:''}</div>
+   <div class="brk"><span>Income ${R(sf.inc)}${sf.usedAvg?' (avg)':''}</span><span>− Investing ${R(sf.inv)}</span><span>− Bills ${R(sf.fixed)}</span><span>− Spent ${R(sf.varSpent)}</span></div><div class="sm" style="margin-top:6px;opacity:.9">${sf.cap?`Capped by money in hand, not the budget (${R(sf.budgetLeft)}):`:`Money in hand (the lower of the two is used): ${R(sf.cashLeft)}`}</div>${sf.cap||sf.held?`<div class="brk"><span>Banks ${R(sf.cashIn)}${sf.held?` (after ${R(sf.held)} kept aside: minimum balances${efTagged()?' + emergency fund':''})`:''}</span><span>− Card dues ${R(sf.cardDue)}</span><span>− SIPs & bills due ${R(sf.due)}</span></div>`:''}</div>
    <div><div class="mini"><div>Net worth<b>${R(p.nw)}</b></div>${S.plan?`<div>FI age<b>${plCompute().fi.age??'60+'}</b></div>`:`<div>FI progress<b>${f.progress.toFixed(1)}%</b></div>`}<div>Health<b>${hl.score}/100</b></div></div>
    <div class="sm" style="opacity:.85;margin:12px 0 4px">Income <span style="display:inline-block;width:10px;height:10px;background:#a78bfa;border-radius:3px"></span> vs spending <span style="display:inline-block;width:10px;height:10px;background:#fb7185;border-radius:3px"></span> · 12 months</div><div class="fig" style="min-height:150px"><svg data-fig="flow" role="img" aria-label="Monthly income and spending, last 12 months"></svg></div></div>
   </div></section>
