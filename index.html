@@ -857,7 +857,7 @@ function acctForm(k,a){
      <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>`,
    LOAN:`<div class="two"><label>Interest rate %<input name="rate" type="number" step="0.01" required value="${h(a?.rate||'')}"></label><label>EMI (₹)<input name="emi" inputmode="decimal" required value="${a?.emi?a.emi/100:''}"></label></div>`,
    OTHER:''};
-  const open=isNew?`<div class="two"><label>${kind==='CARD'?'Amount owed today (₹)':kind==='LOAN'?'Principal outstanding (₹)':kind==='INVEST'?'Invested so far — cost (₹)':'Balance today (₹)'}<input name="open" inputmode="decimal" value="0"></label><label>As of<input type="date" name="openDate" value="${today()}"></label></div>${kind==='INVEST'?'<label>Current market value (₹, blank = cost)<input name="mv" inputmode="decimal"></label>':''}`:'';
+  const open=isNew?`<div class="two"><label>${kind==='CARD'?'Amount owed today (₹)':kind==='LOAN'?'Principal outstanding (₹)':kind==='INVEST'?'Invested so far — cost (₹)':'Balance today (₹)'}<input name="open" inputmode="decimal" value="0"></label><label>As of<input type="date" name="openDate" value="${today()}"></label></div>${kind==='INVEST'?'<label>Current market value (₹, blank = cost)<input name="mv" inputmode="decimal"></label>':''}${kind==='CARD'?'<label>Of this, billed on your last statement and still unpaid (₹, optional)<input name="billed" inputmode="decimal" placeholder="0"></label><p class="sm mut" style="margin:0">The rest counts as unbilled spending for your next statement.</p>':''}`:'';
   openSheet(isNew?'Add account':'Edit '+a.name,`${kindSel}<label>Name<input name="name" required maxlength="60" value="${h(a?.name||'')}" placeholder="${kind==='CARD'?'e.g. HDFC Millennia':'e.g. HDFC Salary'}"></label>${ex[kind]}${open}
    ${isNew?'':`<label class="ck"><input type="checkbox" name="closed" ${a.closed?'checked':''}> Closed (keeps history, hides from lists)</label><button type="button" class="btn s d" data-act="delAcct" data-id="${h(a.id)}">Delete account…</button>`}
    <p class="sm mut" style="margin:0">Never enter full account or card numbers, CVV, PIN or net-banking passwords.</p>`,fd=>{
@@ -869,7 +869,9 @@ function acctForm(k,a){
     if(x.kind==='LOAN'){x.rate=+fd.rate;if(!(x.rate>=0&&x.rate<60))throw new Error('Check the rate');x.emi=amt(fd.emi,'Enter the EMI')}
     if(!isNew){x.closed=!!fd.closed;audit('edit account',x.name);changed();return}
     const ob=optAmt(fd.open);S.accounts.push(x);
-    try{if(ob>0){const liab=LIAB.has(x.kind);post({type:'OPENING',date:fd.openDate||today(),desc:'Opening balance · '+x.name,lines:liab?[{a:'eq:open',dr:ob},{a:x.id,cr:ob}]:[{a:x.id,dr:ob},{a:'eq:open',cr:ob}]})}
+    try{const od=fd.openDate||today();const bl=x.kind==='CARD'?optAmt(fd.billed):0;if(bl>ob)throw new Error('Billed amount cannot be more than the amount owed');
+      if(bl>0){const d0=pd(od);let st=onDay(d0.getFullYear(),d0.getMonth(),x.stmtDay);if(st>od)st=onDay(d0.getFullYear(),d0.getMonth()-1,x.stmtDay);post({type:'OPENING',date:st,desc:'Opening · last statement · '+x.name,lines:[{a:'eq:open',dr:bl},{a:x.id,cr:bl}]})}
+      const rest=ob-bl;if(rest>0){const liab=LIAB.has(x.kind);post({type:'OPENING',date:od,desc:'Opening balance · '+x.name,lines:liab?[{a:'eq:open',dr:rest},{a:x.id,cr:rest}]:[{a:x.id,dr:rest},{a:'eq:open',cr:rest}]})}
       if(x.kind==='INVEST'){x.mv=fd.mv?amt(fd.mv,'Check market value'):null;x.mvDate=fd.mv?today():''}}
     catch(e){S.accounts.pop();throw e}
     audit('add account',x.name);changed();toast('Account added');
