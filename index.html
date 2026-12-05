@@ -154,6 +154,9 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 .mini b,.kv b{font-size:min(17px,13.5cqi)}
 @supports not (width:1cqi){.stat b,.mini b,.kv b{white-space:normal;overflow-wrap:anywhere;font-size:clamp(14px,4.2vw,21px)}}
 td .pill{white-space:normal}
+
+/* rows with buttons wrap on phones instead of squeezing the text */
+@media(max-width:600px){.row:has(> .btn){flex-wrap:wrap;row-gap:8px}.row:has(> .btn) > .g{flex:1 1 100%}}
 </style>
 </head>
 <body>
@@ -198,9 +201,9 @@ const toast=m=>{let t=$('.toast');if(!t){t=document.createElement('div');t.class
 /* ---------- model ---------- */
 const LIAB=new Set(['CARD','LOAN']);
 const KIND={BANK:'Bank account',CASH:'Cash',CARD:'Credit card',INVEST:'Investment',LOAN:'Loan',RECEIVABLE:'Receivable',OTHER:'Other asset'};
-const ICLASS={MF:'Mutual fund',ETF:'ETF',FD:'Fixed deposit',RD:'Recurring deposit',GOLD:'Gold / SGB',EPF:'EPF',PPF:'PPF',NPS:'NPS',OTHER:'Other'};
-const INSTYPE={TERM:'Term life',HEALTH:'Health',ACCIDENT:'Personal accident',VEHICLE:'Vehicle',OTHER:'Other'};
-const TXT={CLAIM:'Work claim',INCOME:'Income',TRANSFER:'Transfer',CARD_PAY:'Card bill payment',INVEST:'Investment',REDEEM:'Redemption',REFUND:'Refund',WORK:'Work claim (actuals)',REIMB:'Reimbursement received',WRITEOFF:'Claim not reimbursed',EMI:'Loan EMI',LOAN_IN:'Loan disbursed',OPENING:'Opening balance',ADJUST:'Reconciliation adjustment',REVERSAL:'Correction (reversal)'};
+const ICLASS={MF:'Mutual fund',ETF:'ETF',FD:'Fixed deposit',RD:'Recurring deposit',GOLD:'Gold / SGB',EPF:'EPF',PPF:'PPF',NPS:'NPS',INS:'Insurance policy',OTHER:'Other'};
+const INSTYPE={TERM:'Term life',LIFE:'Life insurance (savings)',HEALTH:'Health',ACCIDENT:'Personal accident',VEHICLE:'Vehicle',OTHER:'Other'};
+const TXT={EXPENSE:'Expense',CLAIM:'Work claim',INCOME:'Income',TRANSFER:'Transfer',CARD_PAY:'Card bill payment',INVEST:'Investment',REDEEM:'Redemption',REFUND:'Refund',WORK:'Work claim (actuals)',REIMB:'Reimbursement received',WRITEOFF:'Claim not reimbursed',EMI:'Loan EMI',LOAN_IN:'Loan disbursed',OPENING:'Opening balance',ADJUST:'Reconciliation adjustment',REVERSAL:'Correction (reversal)'};
 function defaultCats(){
   const e=[['Rent',1],['Groceries'],['Food & dining'],['Transport'],['Fuel'],['Shopping'],['Utilities & bills',1],['Mobile & internet',1],['Subscriptions',1],['Health'],['Insurance premium',1],['Education'],['Travel'],['Entertainment'],['Personal care'],['Gifts & donations'],['Family support',1],['Fees & charges'],['Loan interest',1],['Taxes'],['Unreimbursed work'],['Untracked spending'],['Other expense']];
   const i=['Salary','Allowances','Bonus','Interest','Dividends','Capital gains','Freelance','Cashback & rewards','Gifts received','Other income'];
@@ -325,6 +328,7 @@ function rdValue(a,d){
   return Math.round(P<tot?v*P/tot:v);
 }
 function fdValue(a,d=today()){
+  if(a&&a.kind==='INVEST'&&a.cls==='INS')return insValue(a,d);
   if(a&&a.kind==='INVEST'&&a.cls==='RD'&&+a.rate>0&&(!a.fdPay||a.fdPay==='C'))return rdValue(a,d);
   if(!a||a.kind!=='INVEST'||a.cls!=='FD'||!(+a.rate>0)||(a.fdPay&&a.fdPay!=='C'))return null;
   const st=a.fdStart||openingOf(a).date;if(!st)return null;const P=bal(a);if(P<=0)return null;
@@ -356,7 +360,7 @@ function cardInfo(a,asOf=today()){
   const status=billed===0?'Nothing billed':remaining===0?'Paid':daysToDue<0?'Overdue':'Due';
   return{st,prev,next,due,billed,cycle,paid,remaining,unbilled,emiLock:L1,out,avail,lim,gout,shared:grp.length>1,grp,util:pct(gout,lim),daysToDue,status};
 }
-const ACD={MF:'EQ',ETF:'EQ',FD:'DEBT',RD:'DEBT',GOLD:'GOLD',EPF:'DEBT',PPF:'DEBT',NPS:'HYB',OTHER:'EQ'};
+const ACD={INS:'DEBT',MF:'EQ',ETF:'EQ',FD:'DEBT',RD:'DEBT',GOLD:'GOLD',EPF:'DEBT',PPF:'DEBT',NPS:'HYB',OTHER:'EQ'};
 const ACN={EQ:'Equity',DEBT:'Debt / fixed income',GOLD:'Gold',HYB:'Hybrid'};
 const acOf=a=>a.ef?'DEBT':(a.ac||((a.cls==='MF'||a.cls==='ETF'||a.cls==='OTHER')?guessAc(a.name):ACD[a.cls])||'EQ');
 function claimDue(c){const d=pd(c.date);return d.getDate()<=20?onDay(d.getFullYear(),d.getMonth(),25):onDay(d.getFullYear(),d.getMonth()+1,25)}
@@ -433,10 +437,10 @@ function health(){
   const p=S.profile,m=monthStats(monthAdd(curM(),-1)),pos=position(),exp=avgExp(),inc=avgInc();
   const sr=m.inc?m.rate:monthStats(curM()).rate;const efm=exp?pos.liquid/exp:0;const util=pct(pos.cards,pos.limits);
   const dti=pct((m.emi||0)+cardEmiMonthly(),m.inc||inc||0);const annualInc=(p.salary||inc*12);
-  const term=S.ins.filter(i=>i.type==='TERM').reduce((x,i)=>x+i.cover,0),hl=S.ins.filter(i=>i.type==='HEALTH').reduce((x,i)=>x+i.cover,0);
+  const iq=insScore();const term=iq.life,hl=iq.heff;
   const sc=[['Savings rate',clamp(sr/30,0,1)*25,sr.toFixed(0)+'%','30%+',25],['Emergency fund',clamp(efm/(p.efMonths||6),0,1)*20,efm.toFixed(1)+' months',(p.efMonths||6)+' months',20],
    ['Card utilisation',(util<=10?1:util>=50?0:1-(util-10)/40)*15,util.toFixed(0)+'%','under 30%',15],['Debt load (EMI ÷ income)',(dti<=10?1:dti>=40?0:1-(dti-10)/30)*20,dti.toFixed(0)+'%','under 20%',20],
-   ['Insurance cover',(annualInc?clamp(term/(annualInc*10),0,1)*10:0)+clamp(hl/50000000,0,1)*10,'Term '+RC(term)+' · Health '+RC(hl),'10× income, ₹5L+',20]];
+   ['Insurance cover',iq.pts,'Life '+RC(iq.life)+(iq.cn.need>0?' of '+RC(iq.cn.need):'')+' · Health '+RC(iq.heff),'needs-based life, ₹10L health',20]];
   return{score:Math.round(sc.reduce((x,s)=>x+s[1],0)),parts:sc,sr,efm,util,dti,term,hl,annualInc};
 }
 function insights(){
@@ -460,7 +464,7 @@ function insights(){
   const sgs=active(['INVEST']).filter(a=>sipSuggest(a));if(sgs.length)out.push([1,'Possible SIP'+(sgs.length>1?'s':'')+' spotted: '+sgs.map(a=>a.name).join(', '),'Similar amounts went in two months running. Create a SIP so it shows in your plan and goal tracking (Wealth → Investments).']);
   if(!demo&&S.tx.length&&(!S.lastBackup||daysBetween(S.lastBackup,today())>30))out.push([2,'Download an encrypted backup','Your data lives only in this browser. A backup protects you if the device is lost or the browser is reset.']);
   const mo=new Date().getMonth();if(mo>=0&&mo<=2&&S.accounts.some(a=>a.cls==='MF'||a.cls==='ETF'))out.push([1,'Before 31 March: harvest equity gains','Long-term equity gains up to ₹1.25 lakh a year are tax-free. Booking and reinvesting them resets your cost.']);
-  if(hl.term<hl.annualInc*10&&hl.annualInc)out.push([1,'Term cover below 10× income','Needed if anyone depends on your income. Current: '+RC(hl.term)+'.']);
+  {const iq=insScore();if(iq.cn.need>iq.life)out.push([1,'Life cover short by '+RC(iq.cn.need-iq.life),'Your family would need about '+RC(iq.cn.need)+' if your income stopped (Insurance shows how). Term cover is the cheapest way to close it.']);if(iq.heff<iq.htarget)out.push([1,'Health cover below ₹10L','Counted cover '+RC(iq.heff)+' (employer cover counts at half). A personal policy or super top-up closes the gap.'])}
   return out.sort((a,b)=>b[0]-a[0]);
 }
 function upcoming(days=21){
@@ -471,6 +475,7 @@ function upcoming(days=21){
   for(const s of S.subs.filter(s=>s.on))if(s.next<=end)u.push([s.next,s.name,s.amt,'sub']);
   for(const i of S.ins)if(i.renew&&i.renew>=T&&i.renew<=addDays(T,45))u.push([i.renew,INSTYPE[i.type]+' renewal · '+i.insurer,i.premium,'ins']);
   for(const a of active(['INVEST']))if(a.maturity&&a.maturity>=T&&a.maturity<=addDays(T,45))u.push([a.maturity,a.name+' matures',0,'mat']);
+  for(const i of S.ins)if(i.type==='LIFE'&&i.maturity&&i.maturity>=T&&i.maturity<=addDays(T,45))u.push([i.maturity,i.insurer+' matures',i.maturityAmt||0,'mat']);
   const ct=claimTotals();if(ct.n&&ct.next<=end)u.push([ct.next,'Expected reimbursement',ct.total,'reimb']);
   if(!S.checkins[curM()])u.push([T,'Month-start check-in',0,'chk']);
   return u.sort((a,b)=>a[0]<b[0]?-1:1);
@@ -525,7 +530,7 @@ setInterval(()=>{if(KEY&&!demo&&Date.now()-lastAct>(S?.profile.lockMin||5)*60000
 async function lock(){if(dirty)await flush().catch(()=>{});KEY=null;S=null;ver++;closeSheet();showLock()}
 
 /* ---------- UI shell ---------- */
-let upAll=false,view='home',sub=null,actM=curM(),q='',showCorr=false;
+let upAll=false,actF='all',actAcc='',view='home',sub=null,actM=curM(),q='',showCorr=false;
 const views=['home','activity','cards','wealth','more'];
 const subs=['fiplan','accounts','plans','reimb','insurance','loans','tax','score','profile','security','cats'];
 function go(v,s){view=v;sub=s||null;const hsh=s||v;if(location.hash!=='#'+hsh)history.replaceState(null,'','#'+hsh);render();scrollTo(0,0)}
@@ -630,8 +635,14 @@ function txRow(t){
   const ty=t.type==='REVERSAL'?t.ot:t.type;const sign=ty==='INCOME'||ty==='REFUND'||ty==='REIMB'?'good':ty==='EXPENSE'||ty==='EMI'?'':'mut';
   return `<div class="row" data-act="txDetail" data-id="${h(t.id)}" style="cursor:pointer"><span class="pill">${h(dName(t.date))}</span><div class="g"><div class="t">${h(t.desc||TXT[t.type])}${t.status==='REVERSED'?' <span class="pill">reversed</span>':''}${t.type==='REVERSAL'?' <span class="pill">correction</span>':''}</div><div class="sm mut t">${h(TXT[t.type])} · ${h(cl?lineName(cl.a):'')}${cl&&acc?' · ':''}${h(acc?lineName(acc.a):'')}</div></div><span class="${sign}">${R(amt)}</span></div>`;
 }
+const TX_IN=['INCOME','REFUND','REIMB','LOAN_IN'],TX_OUT=['EXPENSE','EMI','WORK','WRITEOFF'];
+const txClass=t=>{const ty=t.type==='REVERSAL'?t.ot:t.type;return TX_IN.includes(ty)?'in':TX_OUT.includes(ty)?'out':'ops'};
+const txAmt=t=>Math.max(...t.lines.map(l=>l.dr));
 function vActivity(){
   const st=monthStats(actM);let list=S.tx.filter(t=>mk(t.date)===actM&&(showCorr||(t.status!=='REVERSED'&&t.type!=='REVERSAL')));
+  if(actAcc)list=list.filter(t=>t.lines.some(l=>l.a===actAcc));
+  const cnt={all:list.length,in:0,out:0,ops:0},sum={in:0,out:0,ops:0};for(const t of list){const c=txClass(t);cnt[c]++;if(t.type!=='REVERSAL'&&t.status!=='REVERSED')sum[c]+=txAmt(t)}
+  if(actF!=='all')list=list.filter(t=>txClass(t)===actF);
   if(q){const k=q.toLowerCase();list=list.filter(t=>(t.desc+' '+TXT[t.type]+' '+t.lines.map(l=>lineName(l.a)).join(' ')).toLowerCase().includes(k))}
   list.sort((a,b)=>a.date===b.date?(a.at<b.at?1:-1):a.date<b.date?1:-1);
   const cats=S.cats.filter(c=>c.kind==='EXP'&&((st.byCat[c.id]||0)>0||c.budget)).sort((a,b)=>(st.byCat[b.id]||0)-(st.byCat[a.id]||0));
@@ -641,7 +652,10 @@ function vActivity(){
   <section class="sec"><div class="grid"><div class="card"><h3>Spending vs budget</h3>${cats.length?cats.map(c=>{const v=st.byCat[c.id]||0;const b=c.budget||0;return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${h(c.name)}${c.fixed?' <span class="pill">fixed</span>':''}</span><span>${R(v)}${b?' <span class="sm mut">of '+R(b)+'</span>':''}</span></div><div class="bar"><i class="${b&&v>b?'o':''}" style="width:${b?Math.min(100,v/b*100).toFixed(0):100}%"></i></div></div>`}).join(''):'<p class="mut">No spending this month.</p>'}
    <div class="acts"><button class="btn s" data-act="go" data-to="cats">Edit categories & budgets</button></div></div>
    <div class="card"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><h3 style="flex:1;margin:0">Transactions</h3><label class="sm mut"><input type="checkbox" data-act="corr" ${showCorr?'checked':''}> show corrections</label></div>
+   <div class="chips" style="margin:2px 0 8px">${[['all','All'],['in','Money in'],['out','Money out'],['ops','Transfers & other']].map(([k,n])=>`<button class="chip" data-act="actF" data-id="${k}" aria-pressed="${actF===k}">${n} · ${cnt[k]}</button>`).join('')}</div>
+   <select id="actAcc" aria-label="Filter by account" style="width:100%;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px;margin-bottom:8px"><option value="">All accounts</option>${[['BANK','Bank accounts'],['CARD','Credit cards'],['CASH','Cash'],['INVEST','Investments'],['LOAN','Loans'],['OTHER','Other']].map(([k,n])=>{const g=S.accounts.filter(a=>a.kind===k);return g.length?`<optgroup label="${n}">${g.map(a=>`<option value="${h(a.id)}" ${a.id===actAcc?'selected':''}>${h(a.name)}${a.last4?' ••'+h(a.last4):''}${a.closed?' (closed)':''}</option>`).join('')}</optgroup>`:''}).join('')}</select>
    <input id="q" placeholder="Search" value="${h(q)}" style="width:100%;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px;margin-bottom:6px" aria-label="Search transactions">
+   <p class="sm mut" style="margin:0 0 4px">${actF==='all'?'In '+RT(sum.in)+' · Out '+RT(sum.out)+' · Transfers & other '+RT(sum.ops):actF==='in'?'Salary, refunds, reimbursements and loans received: '+RT(sum.in):actF==='out'?'Spending, loan EMIs and work expenses paid: '+RT(sum.out):'Transfers, card bill payments, investments, sales and adjustments: '+RT(sum.ops)}${actAcc?' · '+h(acct(actAcc)?.name||''):''}</p>
    ${list.length?list.map(txRow).join(''):'<p class="mut">No transactions.</p>'}</div></div></section></div>`;
 }
 function vEmis(){
@@ -817,25 +831,36 @@ function vReimb(){
    <div class="acts"><button class="btn s p" data-act="claim">New claim</button>${ct.n?'<button class="btn s" data-act="payout">Record payout</button>':''}</div>
    <p class="sm mut">Travel and hotel on actuals sit in “Reimbursements due” (an asset), not spending. DA (${RT(p.daRate)}/day) and fuel allowance (${RT(p.kmRate)}/km) become income only when paid. Claims dated on or before the 20th are expected on the 25th; later ones on the next 25th.</p></div>
    <div class="card" style="margin-top:10px">${cl.length?cl.map(c=>{const due=claimDue(c);const tot=c.actual+c.da+c.fuel;const st=c.status==='PAID'?`<span class="pill ok">paid ${h(dName(c.paidDate))}</span>`:c.status==='CANCELLED'?'<span class="pill">cancelled</span>':`<span class="pill ${due<today()?'hot':''}">${due<today()?'overdue':'due '+h(dName(due))}</span>`;
-     return `<div class="row"><span class="pill">${h(dName(c.date))}</span><div class="g"><div class="t">${h(c.title)}</div><div class="sm mut">${[c.actual?'Actuals '+RT(c.actual):'',c.days?'DA '+c.days+' d · '+RT(c.da):'',c.km?'Fuel '+c.km+' km · '+RT(c.fuel):''].filter(Boolean).join(' · ')}</div></div>${R(tot)}${st}${c.status==='PENDING'?`<button class="btn s" data-act="claimEdit" data-id="${h(c.id)}">Edit</button><button class="btn s" data-act="claimCancel" data-id="${h(c.id)}">Cancel</button>`:''}${c.status==='PAID'&&c.paidTx?`<button class="btn s" data-act="payoutUndo" data-id="${h(c.paidTx)}">Undo payout</button>`:''}</div>`}).join(''):'<p class="mut">No claims yet.</p>'}</div></section>`;
+     return `<div class="row" style="display:block"><div style="display:flex;gap:10px;align-items:center"><span class="pill">${h(dName(c.date))}</span><b style="flex:1;min-width:0;overflow-wrap:anywhere">${h(c.title)}</b>${R(tot)}</div><div class="sm mut" style="margin-top:4px">${[c.actual?'Actuals '+RT(c.actual):'',c.days?'DA '+c.days+' days · '+RT(c.da):'',c.km?'Fuel '+c.km+' km · '+RT(c.fuel):''].filter(Boolean).join(' · ')}</div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">${st}<span style="flex:1"></span>${c.status==='PENDING'?`<button class="btn s" data-act="claimEdit" data-id="${h(c.id)}">Edit</button><button class="btn s" data-act="claimCancel" data-id="${h(c.id)}">Cancel</button>`:''}${c.status==='PAID'&&c.paidTx?`<button class="btn s" data-act="payoutUndo" data-id="${h(c.paidTx)}">Undo payout</button>`:''}</div></div>`}).join(''):'<p class="mut">No claims yet.</p>'}</div></section>`;
 }
+function openDateOf(id){const a=acct(id);if(!a||a.sys||!['BANK','CASH','CARD'].includes(a.kind))return null;return a.openAsOf||openingOf(a).date||null}
+function refreshInOpen(defs){const box=$('#inOpenBox');if(!box)return;const d=$('#sf [name=date]')?.value;if(!d){box.innerHTML='';return}
+  const keep=Object.fromEntries([...box.querySelectorAll('input')].map(i=>[i.name,i.checked]));if(defs)Object.assign(keep,defs);
+  const ids=[...new Set(['from','to'].map(k=>$('#sf [name='+k+']')?.value).filter(Boolean))];
+  const rows=ids.map(id=>{const od=openDateOf(id);if(!od||d>od)return '';const a=acct(id),n='inOpen_'+id;const on=keep[n]??(a.kind!=='CARD'&&d<od);
+    return `<label class="ck"><input type="checkbox" name="${n}" ${on?'checked':''}> Already included in ${h(a.name)}’s opening balance (${h(dName(od))})</label>`}).filter(Boolean);
+  box.innerHTML=rows.length?rows.join('')+'<p class="sm mut" style="margin:0">This date is on or before the account’s opening balance. If that balance already reflects this money, keep it ticked: the entry still counts as spending, income or a claim, but the account isn’t changed twice.</p>':''}
+const applyInOpen=(L,fd,date)=>L.map(l=>fd['inOpen_'+l.a]==='on'&&openDateOf(l.a)&&date<=openDateOf(l.a)?{...l,a:'eq:open'}:l);
 function claimForm(c0){
-  const p=S.profile;const ofrom=c0?.txId?S.tx.find(t=>t.id===c0.txId)?.lines.find(l=>l.cr)?.a:null;
+  const p=S.profile;const ofrom=c0?.payFrom||(c0?.txId?S.tx.find(t=>t.id===c0.txId)?.lines.find(l=>l.cr&&l.a!=='eq:open')?.a:null);
   openSheet(c0?'Edit claim':'New work claim',`<label>Trip or purpose<input name="title" required maxlength="80" placeholder="e.g. Pune client visit" value="${h(c0?.title||'')}"></label>
    <div class="two"><label>Claim date<input type="date" name="date" value="${h(c0?.date||today())}"></label><label>Days on tour (DA ${h(RT(p.daRate))}/day)<input name="days" type="number" min="0" step="0.5" value="${c0?c0.days:0}"></label></div>
    <div class="two"><label>Travel & hotel on actuals (₹)<input name="actual" inputmode="decimal" placeholder="0" value="${c0?.actual?c0.actual/100:''}"></label><label>Actuals paid from<select name="from">${aOpts(['BANK','CASH','CARD'],ofrom||lastFrom)}</select></label></div>
+   <div id="inOpenBox" style="display:grid;gap:6px"></div>
    <label>Kilometres for fuel allowance (${h(RT(p.kmRate))}/km)<input name="km" type="number" min="0" step="1" value="${c0?c0.km:0}"></label>
    <p class="sm mut" style="margin:0">Log the fuel you actually buy as normal spending; the per-km allowance comes back as income when paid.</p>`,fd=>{
     const actual=optAmt(fd.actual),days=+fd.days||0,km=+fd.km||0;if(days<0||km<0||days>60||km>20000)throw new Error('Check days and km');
     const da=Math.round(days*p.daRate),fuel=Math.round(km*p.kmRate);if(actual+da+fuel<=0)throw new Error('Enter actuals, days or km');
+    const io=d=>actual>0&&fd['inOpen_'+fd.from]==='on'&&!!openDateOf(fd.from)&&d<=openDateOf(fd.from);
     if(c0){const tt=need(fd.title.trim(),'Describe the trip').slice(0,80),dd=need(fd.date,'Pick a date');const otx=c0.txId&&S.tx.find(t=>t.id===c0.txId&&t.status==='POSTED');
-      const sameMoney=(otx?otx.lines.find(l=>l.cr)?.a:null)===(actual>0?fd.from:null)&&c0.actual===actual&&c0.date===dd;
-      if(!sameMoney){if(otx)reverse(otx.id);c0.txId=null;if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');const e=post({type:'WORK',date:dd,desc:'Claim · '+tt,lines:[{a:'recv',dr:actual},{a:fr,cr:actual}],claim:1,meta:'claim:'+c0.id});c0.txId=e.id}}
-      Object.assign(c0,{title:tt,date:dd,actual,days,km,da,fuel,status:'PENDING'});audit('claim edited',tt);changed();toast('Claim updated');return}
+      const sameMoney=(otx?(c0.payFrom||otx.lines.find(l=>l.cr)?.a):null)===(actual>0?fd.from:null)&&c0.actual===actual&&c0.date===dd&&!!c0.inOpen===io(dd)&&!(otx&&!c0.inOpen&&otx.lines.some(l=>l.a==='eq:open'));
+      if(!sameMoney){if(otx)reverse(otx.id);c0.txId=null;if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');const e=post({type:'WORK',date:dd,desc:'Claim · '+tt,lines:[{a:'recv',dr:actual},{a:io(dd)?'eq:open':fr,cr:actual}],claim:1,meta:'claim:'+c0.id});c0.txId=e.id}}
+      Object.assign(c0,{title:tt,date:dd,actual,days,km,da,fuel,status:'PENDING',payFrom:actual>0?fd.from:null,inOpen:io(dd)});audit('claim edited',tt);changed();toast('Claim updated');return}
     const c={id:uid(),title:need(fd.title.trim(),'Describe the trip').slice(0,80),date:need(fd.date,'Pick a date'),actual,days,km,da,fuel,status:'PENDING'};
-    if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');lastFrom=fr;const e=post({type:'WORK',date:c.date,desc:'Claim · '+c.title,lines:[{a:'recv',dr:actual},{a:fr,cr:actual}],claim:1,meta:'claim:'+c.id});c.txId=e.id}
+    if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');lastFrom=fr;c.payFrom=fr;c.inOpen=io(c.date);const e=post({type:'WORK',date:c.date,desc:'Claim · '+c.title,lines:[{a:'recv',dr:actual},{a:c.inOpen?'eq:open':fr,cr:actual}],claim:1,meta:'claim:'+c.id});c.txId=e.id}
     S.claims.push(c);audit('claim',c.title+' '+RT(actual+da+fuel));changed();toast('Claim added · expected '+dName(claimDue(c)));
   },c0?'Save claim':'Add claim');
+  setTimeout(()=>refreshInOpen(c0&&c0.inOpen!=null&&ofrom?{['inOpen_'+ofrom]:!!c0.inOpen}:null),40);
 }
 function payoutForm(){
   const pc=pendingClaims();if(!pc.length)return toast('No pending claims');const ct=claimTotals();
@@ -846,12 +871,106 @@ function payoutForm(){
     toast(r.diff===0?'Recorded':r.diff<0?'Recorded · '+RT(-r.diff)+' short':'Recorded · '+RT(r.diff)+' extra');
   },'Record');
 }
+const INS_PER={Y:12,H:6,Q:3,M:1},INS_FREQ=[['Y','Yearly'],['H','Half-yearly'],['Q','Quarterly'],['M','Monthly']];
+const LIFE_KIND=[['ENDOW','Endowment'],['MONEYBACK','Money-back'],['ULIP','ULIP'],['WHOLE','Whole life'],['PENSION','Pension / annuity'],['OTHER','Other']];
+/* premium dates from start to the last premium date */
+function insDates(i,upto){if(!i.start)return[];const out=[];const end=i.lastPrem||i.maturity||i.endDate||addMonths(i.start,12*40);const per=INS_PER[i.freq]||12;for(let k=0;k<1200;k++){const d=addMonths(i.start,k*per);if(d>end||(upto&&d>upto))break;out.push(d)}return out}
+/* effective yearly return of a savings policy: premiums out on their dates, maturity amount back on the maturity date */
+function insIrr(i){const md=i.type==='LIFE'?i.maturity:i.endDate;const ds=insDates(i);const mat=i.type==='LIFE'?i.maturityAmt:i.trop?(i.tropAmt||ds.length*(i.premium||0)):0;if(!mat||!md||!ds.length||!i.premium)return null;
+  const fv=r=>{let s=0;for(const d of ds)s+=i.premium*Math.pow(1+r,Math.max(0,daysBetween(d,md))/365.25);return s};
+  if(fv(0)>=mat){let lo=-0.5,hi=0;for(let k=0;k<60;k++){const m=(lo+hi)/2;if(fv(m)>mat)hi=m;else lo=m}return(lo+hi)/2}
+  let lo=0,hi=1;for(let k=0;k<60;k++){const m=(lo+hi)/2;if(fv(m)<mat)lo=m;else hi=m}return(lo+hi)/2}
+function insStats(i){const all=insDates(i),paid=insDates(i,today());const irr=insIrr(i);const tot=all.length*(i.premium||0),pd=paid.length*(i.premium||0);
+  const md=i.type==='LIFE'?i.maturity:i.endDate;let alt=null;if(md&&all.length){alt=0;for(const d of all)alt+=(i.premium||0)*Math.pow(1.10,Math.max(0,daysBetween(d,md))/365.25)}
+  return{n:all.length,np:paid.length,tot,paid:pd,irr,alt,next:all.find(d=>d>=today())||null,done:all.length&&paid.length>=all.length}}
+/* value of a savings policy in net worth: premiums paid until maturity; from the maturity date the maturity amount replaces them (counted once) */
+function insValue(a,d=today()){const i=S.ins.find(x=>x.acct===a.id);if(!i)return null;const cost=bal(a,d);if(cost<=0)return null;return i.maturity&&i.maturityAmt&&d>=i.maturity?i.maturityAmt:cost}
+const ageAt=date=>{const ag=age();if(ag==null||!date)return null;return Math.floor(ag+daysBetween(today(),date)/365.25)};
+/* how much life cover the family would need: replace years of household spending, clear loans, fund children's education, minus what you already own */
+function coverNeed(){
+  const yrs=S.profile.coverYears||10;const pe=S.plan?PlanCore.run(S.plan).years[0]?.expenses:0;const exp=pe?Math.round(pe*100)*12:avgExp()*12;const thin=!pe&&!avgExp();const loans=active(['LOAN']).reduce((x,a)=>x+bal(a),0)+active(['CARD']).reduce((x,a)=>x+Math.max(0,bal(a)),0);
+  const edu=S.plan?S.plan.goals.filter(g=>g.cat==='education').reduce((x,g)=>x+Math.round(g.cost*100),0):0;const p=position();const own=p.value+p.bank;
+  const need=Math.max(0,exp*yrs+loans+edu-own);const have=S.ins.filter(i=>i.type==='TERM'||i.type==='LIFE').reduce((x,i)=>x+(i.cover||0),0);
+  const fut=[];if(S.plan){const P=S.plan;const r=PlanCore.run(P);const ev=[...new Set([...P.events.map(e=>e.age),...P.goals.filter(g=>g.need||g.cat==='house').map(g=>g.targetAge)])].filter(a=>a>P.age&&a<P.fiAge).sort((a,b)=>a-b);
+    for(const a of ev.slice(0,4)){const y=r.years.find(x=>x.age===a);if(!y)continue;const eduF=P.goals.filter(g=>g.cat==='education'&&g.targetAge>a).reduce((x,g)=>x+PlanCore.futureCost(g.cost,g.infl??P.a.infl,a-P.age),0);
+      const n=Math.max(0,y.expenses*12*yrs+y.loanBal+eduF-y.financial);fut.push({age:a,need:Math.round(n*100),why:[...P.events.filter(e=>e.age===a).map(e=>e.name.split(':')[0]),...P.goals.filter(g=>g.targetAge===a&&g.cat==='house').map(()=>'home loan starts')].join(', ')})}}
+  const warn=[];const loanEnd=S.plan?Math.max(0,...S.plan.goals.filter(g=>g.cat==='house'&&g.loan).map(g=>g.targetAge+(g.loan.tenure||20))):0;
+  for(const i of S.ins.filter(i=>i.type==='TERM')){const ea=ageAt(i.endDate);if(ea==null)continue;if(loanEnd&&ea<loanEnd)warn.push(`${i.insurer}: cover ends at ${ea}, but the planned home loan runs to ${loanEnd}.`);else if(ea<60)warn.push(`${i.insurer}: cover ends at ${ea}; cover until at least 60, or until children are independent, is the usual advice.`)}
+  return{yrs,exp,loans,edu,own,need,have,gap:Math.max(0,need-have),fut,warn,thin,fromPlan:!!pe}}
 function vIns(){
-  const hl=health();return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Insurance</h2><button class="btn s p" data-act="addIns">Add policy</button></div>
-   <div class="card" style="margin-top:10px"><div class="stat"><div>Term life cover<b>${R(hl.term)}</b></div><div>Suggested (10× income)<b>${R(hl.annualInc*10)}</b></div><div>Health cover<b>${R(hl.hl)}</b></div><div>Vehicle policies<b>${S.ins.filter(i=>i.type==='VEHICLE').length}</b></div><div>Premiums / year<b>${R(S.ins.reduce((x,i)=>x+(i.freq==='M'?i.premium*12:i.premium),0))}</b></div></div>
-   ${S.ins.map(i=>`<div class="row"><div class="g"><div class="t">${h(INSTYPE[i.type])} · ${h(i.insurer)}</div><div class="sm mut">Cover ${RT(i.cover)} · premium ${RT(i.premium)}/${i.freq==='M'?'month':'year'} · renews ${i.renew?h(dName(i.renew)+' '+i.renew.slice(0,4)):'—'}${i.nominee?' · nominee '+h(i.nominee):''}${i.covers?' · '+h(i.covers):''}${i.emp?' · employer':''}</div></div><button class="btn s" data-act="insPay" data-id="${h(i.id)}">Pay premium</button><button class="btn s" data-act="editIns" data-id="${h(i.id)}">Edit</button></div>`).join('')||'<p class="mut">No policies yet.</p>'}
-   <p class="sm mut">Premiums are recorded as an expense in the ledger; this list tracks the policy itself.</p></div></section>`;
+  const hl=health();const cn=coverNeed();const ty=t=>S.ins.filter(i=>i.type===t);const prem=S.ins.reduce((x,i)=>x+(i.premium||0)*12/(INS_PER[i.freq]||12),0);
+  const row=i=>{const st=(i.type==='LIFE'||i.type==='TERM')?insStats(i):null;const lines=[];
+    if(i.type==='TERM'){lines.push(`Cover ${RT(i.cover)}${i.endDate?' until '+h(dName(i.endDate)+' '+i.endDate.slice(0,4))+(ageAt(i.endDate)!=null?' (age '+ageAt(i.endDate)+')':''):''} · premium ${RT(i.premium)} ${h((INS_FREQ.find(f=>f[0]===i.freq)||[,'yearly'])[1].toLowerCase())}${i.lastPrem?' until '+h(dName(i.lastPrem)+' '+i.lastPrem.slice(0,4)):''}`);
+      const rd=[i.riders?.ci?'critical illness':'',i.riders?.adb?'accidental death':'',i.riders?.wop?'waiver of premium':''].filter(Boolean);if(rd.length)lines.push('Riders: '+rd.join(', '));
+      if(i.trop&&st){lines.push(`Return of premium: ${RT(i.tropAmt||st.tot)} back at the end${st.irr!=null?' — about '+(Math.abs(st.irr)<0.0005?'0':(st.irr*100).toFixed(1))+'% a year on the premiums':''}.`);
+        if(i.pureTermPremium&&i.pureTermPremium<i.premium){const ex={...i,premium:i.premium-i.pureTermPremium};let fv=0;for(const d of insDates(ex))fv+=ex.premium*Math.pow(1.10,Math.max(0,daysBetween(d,i.endDate))/365.25);lines.push(`The extra ${RT(i.premium-i.pureTermPremium)} per premium over a pure term plan, invested at 10% instead, would grow to about ${RT(fv)}.`)}}}
+    else if(i.type==='LIFE'&&st){lines.push(`${h((LIFE_KIND.find(k=>k[0]===i.kind)||[,'Life policy'])[1])} · sum assured ${RT(i.cover)} · premium ${RT(i.premium)} ${h((INS_FREQ.find(f=>f[0]===i.freq)||[,'yearly'])[1].toLowerCase())}`);
+      lines.push(`Paid ${st.np} of ${st.n} premiums (${RT(st.paid)} of ${RT(st.tot)})${i.lastPrem?' · last premium '+h(dName(i.lastPrem)+' '+i.lastPrem.slice(0,4)):''}`);
+      if(i.maturity)lines.push(`Matures ${h(dName(i.maturity)+' '+i.maturity.slice(0,4))}${i.maturityAmt?': '+RT(i.maturityAmt):''}${st.irr!=null?' · effective return about '+(Math.abs(st.irr)<0.0005?'0':(st.irr*100).toFixed(1))+'% a year':''}`);
+      {const pa=i.acct&&acct(i.acct);if(pa){const v=bal(pa);const matured=i.maturity&&today()>=i.maturity;lines.push(v>0?(matured?`Matured: ${RT(i.maturityAmt||v)} counted in net worth until you record the payout.`:`In net worth: ${RT(v)} paid so far; the maturity amount replaces it on ${h(dName(i.maturity)+' '+i.maturity.slice(0,4))}.`):(matured?'Matured and paid out.':''))}}
+      if(st.alt&&i.maturityAmt)lines.push(`The same premiums invested at 10% would grow to about ${RT(st.alt)} by then${st.irr!=null&&st.irr<0.07?'; compare with a pure term plan plus investing the difference':''}.`)}
+    else lines.push(`Cover ${RT(i.cover)} · premium ${RT(i.premium)}/${i.freq==='M'?'month':'year'}${i.renew?' · renews '+h(dName(i.renew)+' '+i.renew.slice(0,4)):''}${i.covers?' · '+h(i.covers):''}${i.emp?' · from employer':''}`);
+    if(i.nominee)lines.push('Nominee '+h(i.nominee));
+    const due=i.type==='LIFE'&&i.maturity&&today()>=i.maturity&&i.acct&&acct(i.acct)&&bal(acct(i.acct))>0;
+    return `<div class="row"><div class="g"><div class="t"><b>${h(i.insurer)}</b>${st&&st.done?' <span class="pill ok">premiums complete</span>':''}${due?' <span class="pill hot">matured</span>':''}</div>${lines.filter(Boolean).map(l=>`<div class="sm mut">${l}</div>`).join('')}</div>${due?`<button class="btn s p" data-act="insMature" data-id="${h(i.id)}">Record maturity payout</button>`:st&&st.done?'':`<button class="btn s" data-act="insPay" data-id="${h(i.id)}">Pay premium</button>`}<button class="btn s" data-act="editIns" data-id="${h(i.id)}">Edit</button></div>`};
+  const grp=(t,title,empty)=>{const l=ty(t);return l.length||empty?`<div class="card" style="margin-top:10px"><h3>${title}</h3>${l.length?l.map(row).join(''):`<p class="mut sm">${empty}</p>`}</div>`:''};
+  return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Insurance</h2><button class="btn s p" data-act="addIns">Add policy</button></div>
+   <div class="card" style="margin-top:10px"><div class="stat"><div>Life cover (term + life)<b>${R(cn.have)}</b></div><div>Cover needed now<b>${R(cn.need)}</b></div><div>Gap<b class="${cn.gap>0?'bad':'good'}">${R(cn.gap)}</b></div><div>Health cover<b>${R(hl.hl)}</b></div><div>Premiums / year<b>${R(prem)}</b></div></div></div>
+   ${(()=>{const q=insScore();return `<div class="card" style="margin-top:10px"><h3>What counts in your financial health score · ${Math.round(q.pts)}/20</h3>
+    <div class="scroll"><table><thead><tr><th>Counts</th><th class="n">Cover</th><th class="n">Target</th><th class="n">Points</th></tr></thead><tbody>
+    <tr><td>Life cover: term ${R(q.term)}${q.lifeSA?' + life policies’ sum assured '+R(q.lifeSA):''}</td><td class="n">${R(q.life)}</td><td class="n">${q.cn.need>0?R(q.cn.need)+' needed':'none needed yet'}</td><td class="n">${q.lifePts.toFixed(0)}/10</td></tr>
+    <tr><td>Health cover: personal ${R(q.hp)}${q.he?' + employer '+R(q.he)+' counted at half':''}</td><td class="n">${R(q.heff)}</td><td class="n">${R(q.htarget)}</td><td class="n">${q.healthPts.toFixed(0)}/10</td></tr></tbody></table></div>
+    <p class="sm mut" style="margin:8px 0 0">Not counted: ${[q.nVeh?'vehicle insurance ('+q.nVeh+' polic'+(q.nVeh>1?'ies':'y')+', '+RT(q.veh)+' cover) protects the vehicle and third parties, not your income or savings':'vehicle insurance',q.acc?'personal accident ('+RT(q.acc)+'), a useful extra but it pays only for accidents':'',q.oth?'other policies ('+RT(q.oth)+')':'','the return-of-premium or maturity part of any policy, which is savings, not protection'].filter(Boolean).join('; ')}. Employer health cover counts at half because it ends when you change jobs.</p></div>`})()}
+   <div class="card" style="margin-top:10px"><h3>Is your life cover enough?</h3>
+    ${cn.thin?'<p class="sm bad" style="margin:0 0 6px">Not enough spending history yet to estimate this. Log a month of spending, or set up your financial plan.</p>':''}<p class="sm" style="margin:0">If your income stopped, your family would need about <b>${R(cn.need)}</b>: ${cn.yrs} years of household spending (${R(cn.exp)} a year${cn.fromPlan?', from your plan':''}) + loans and card dues ${R(cn.loans)}${cn.edu?' + children’s education '+R(cn.edu):''} − investments and savings you already have ${R(cn.own)}.</p>
+    ${cn.fut.length?`<div class="scroll" style="margin-top:8px"><table><thead><tr><th>From age</th><th>Why it changes</th><th class="n">Cover needed</th></tr></thead><tbody>${cn.fut.map(f=>`<tr><td>${f.age}</td><td class="sm">${h(f.why)}</td><td class="n">${R(f.need)}</td></tr>`).join('')}</tbody></table></div><p class="sm mut" style="margin:6px 0 0">From your financial plan. Raise term cover before each step, ideally while premiums are low.</p>`:''}
+    ${cn.warn.map(w=>`<p class="sm bad" style="margin:6px 0 0">${h(w)}</p>`).join('')}
+    <p class="sm mut" style="margin:8px 0 0">Life savings policies count towards cover only for their sum assured. If no one depends on your income yet, cover can be small, but buying term young locks a low premium for decades.</p>
+    <div class="acts"><button class="btn s" data-act="coverYears">Years of spending to cover: ${cn.yrs}</button></div></div>
+   ${grp('TERM','Term life (protection)','A pure term plan pays your family if you die during the term. No maturity payout, lowest cost.')}
+   ${grp('LIFE','Life insurance (savings)','')}
+   ${grp('HEALTH','Health','Add personal health cover too: employer cover ends when you change jobs.')}
+   ${grp('ACCIDENT','Personal accident','')}${grp('VEHICLE','Vehicle','')}${grp('OTHER','Other','')}
+   <p class="sm mut">Term, health, accident and vehicle premiums are recorded as spending. Life savings policies can be tracked as an investment: premiums count as savings, net worth includes what you have paid in, and the maturity amount replaces it on the maturity date.</p></section>`;
 }
+function insForm(i0,type){
+  const i=i0||{type:type||'TERM',freq:'Y',start:today(),riders:{}};const t=i.type;const d=(k,v='')=>h(i[k]??v);const dt=(k)=>h(i[k]||'');
+  const g=(types,html)=>`<div data-ty="${types}" style="display:grid;gap:13px">${html}</div>`;
+  openSheet(i0?'Edit policy':'Add policy',`<label>Type<select name="type" data-act="insType">${opt(Object.entries(INSTYPE),t)}</select></label><label>Insurer & plan<input name="insurer" required maxlength="60" value="${d('insurer')}"></label>
+   ${g('LIFE',`<label>Policy kind<select name="kind">${opt(LIFE_KIND,i.kind||'ENDOW')}</select></label>`)}
+   <div class="two"><label><span data-ty="LIFE">Sum assured (₹)</span><span data-ty="TERM HEALTH ACCIDENT VEHICLE OTHER">Cover (₹)</span><input name="cover" inputmode="decimal" required value="${i.cover?i.cover/100:''}"></label><label>Premium (₹)<input name="premium" inputmode="decimal" required value="${i.premium?i.premium/100:''}"></label></div>
+   <div class="two"><label>Paid<select name="freq">${opt(INS_FREQ,i.freq||'Y')}</select></label><label>Policy start<input type="date" name="start" value="${dt('start')}"></label></div>
+   ${g('TERM LIFE',`<div class="two"><label>Last premium date<input type="date" name="lastPrem" value="${dt('lastPrem')}"></label><label><span data-ty="TERM">Cover until</span><span data-ty="LIFE">Maturity date</span><input type="date" name="endOrMat" value="${h(t==='LIFE'?i.maturity||'':i.endDate||'')}"></label></div>`)}
+   ${g('LIFE',`<label>Amount received on maturity (₹)<input name="maturityAmt" inputmode="decimal" value="${i.maturityAmt?i.maturityAmt/100:''}" placeholder="from your policy document or benefit illustration"></label>
+     <label class="ck"><input type="checkbox" name="invest" ${i0?(i.acct?'checked':''):'checked'}> Track as an investment (premiums count as savings; value shows in Wealth)</label>
+     ${i0?'':'<label class="ck"><input type="checkbox" name="paidSoFar" checked> Add premiums already paid since the start date as its invested amount</label>'}`)}
+   ${g('TERM',`<fieldset><legend class="sm mut">Riders</legend><label class="ck"><input type="checkbox" name="ci" ${i.riders?.ci?'checked':''}> Critical illness</label><label class="ck"><input type="checkbox" name="adb" ${i.riders?.adb?'checked':''}> Accidental death</label><label class="ck"><input type="checkbox" name="wop" ${i.riders?.wop?'checked':''}> Waiver of premium</label></fieldset>
+     <label class="ck"><input type="checkbox" name="trop" ${i.trop?'checked':''}> Return of premium (premiums paid back if you outlive the term)</label>
+     <div class="two"><label>Amount paid back (₹, blank = all premiums)<input name="tropAmt" inputmode="decimal" value="${i.tropAmt?i.tropAmt/100:''}"></label><label>Premium of the same cover without return of premium (₹, optional)<input name="pureTermPremium" inputmode="decimal" value="${i.pureTermPremium?i.pureTermPremium/100:''}"></label></div>`)}
+   ${g('HEALTH ACCIDENT VEHICLE OTHER',`<label>Next renewal<input type="date" name="renew" value="${dt('renew')}"></label><label>Who / what is covered<input name="covers" maxlength="80" value="${d('covers')}" placeholder="Self, parents · or vehicle model"></label>`)}
+   ${g('HEALTH',`<label class="ck"><input type="checkbox" name="emp" ${i.emp?'checked':''}> Provided by employer (ends if you change jobs)</label>`)}
+   <div class="two"><label>Nominee<input name="nominee" maxlength="40" value="${d('nominee')}"></label><label>Policy no. (last 4 only)<input name="last4" maxlength="4" inputmode="numeric" value="${d('last4')}"></label></div>
+   ${i0?`<button type="button" class="btn s d" data-act="delIns" data-id="${h(i0.id)}">Delete policy</button>`:''}`,fd=>{
+    const x=i0||{id:uid()};const T=fd.type;x.type=T;x.insurer=need(fd.insurer.trim(),'Insurer required').slice(0,60);x.cover=amt(fd.cover,T==='LIFE'?'Enter the sum assured':'Enter the cover');x.premium=amt(fd.premium,'Enter the premium');x.freq=fd.freq;x.start=fd.start||'';x.nominee=fd.nominee.trim();x.last4=last4(fd.last4);
+    x.lastPrem=fd.lastPrem||'';x.covers=(fd.covers||'').trim().slice(0,80);x.emp=!!fd.emp;
+    if(T==='TERM'){x.endDate=fd.endOrMat||'';x.riders={ci:!!fd.ci,adb:!!fd.adb,wop:!!fd.wop};x.trop=!!fd.trop;x.tropAmt=optAmt(fd.tropAmt);x.pureTermPremium=optAmt(fd.pureTermPremium);if(x.trop&&!x.endDate)throw new Error('Enter the date cover ends, so the returned premiums can be placed');}
+    if(T==='LIFE'){x.kind=fd.kind;x.maturity=need(fd.endOrMat,'Enter the maturity date');x.maturityAmt=optAmt(fd.maturityAmt);if(!x.start)throw new Error('Enter the policy start date');if(x.lastPrem&&x.lastPrem>x.maturity)throw new Error('The last premium must be before maturity')}
+    if(x.start&&x.lastPrem&&x.lastPrem<x.start)throw new Error('The last premium must be after the start date');
+    x.renew=T==='TERM'||T==='LIFE'?(insStats(x).next||''):(fd.renew||'');
+    if(T==='LIFE'&&fd.invest){let a=x.acct&&acct(x.acct);if(!a){a={id:uid(),name:'Policy · '+x.insurer,kind:'INVEST',cls:'INS',ac:'DEBT'};S.accounts.push(a);x.acct=a.id;
+        if(!i0&&fd.paidSoFar){const paid=insStats(x).paid;if(paid>0)postOpening(a,paid,today(),0)}}else a.name='Policy · '+x.insurer}
+    else if(x.acct&&!fd.invest){const a=acct(x.acct);if(a&&bal(a)===0&&!S.tx.some(t2=>t2.lines.some(l=>l.a===a.id)))S.accounts=S.accounts.filter(z=>z.id!==a.id);else if(a)a.closed=true;x.acct=null}
+    if(!i0)S.ins.push(x);audit('insurance',x.insurer);changed()});
+  setTimeout(insToggle,20);
+}
+function insToggle(){const t=$('#sf [name=type]')?.value;document.querySelectorAll('#sf [data-ty]').forEach(e=>e.style.display=e.dataset.ty.split(' ').includes(t)?'':'none')}
+/* what counts in the financial health score: only cover that protects the household's finances */
+function insScore(){const cn=coverNeed();const sum=f=>S.ins.filter(f).reduce((x,i)=>x+(i.cover||0),0);
+  const term=sum(i=>i.type==='TERM'),lifeSA=sum(i=>i.type==='LIFE'),life=term+lifeSA;
+  const hp=sum(i=>i.type==='HEALTH'&&!i.emp),he=sum(i=>i.type==='HEALTH'&&i.emp),heff=hp+Math.round(he/2);const htarget=100000000;
+  const lifePts=cn.need<=0?10:clamp(life/cn.need,0,1)*10,healthPts=clamp(heff/htarget,0,1)*10;
+  return{cn,term,lifeSA,life,hp,he,heff,htarget,lifePts,healthPts,pts:lifePts+healthPts,veh:sum(i=>i.type==='VEHICLE'),acc:sum(i=>i.type==='ACCIDENT'),oth:sum(i=>i.type==='OTHER'),nVeh:S.ins.filter(i=>i.type==='VEHICLE').length}}
+
 function loanCalc(a){const P=bal(a),r=(a.rate||0)/1200,E=a.emi||0;if(P<=0||E<=0)return{P,n:0,int:0};if(r===0)return{P,n:Math.ceil(P/E),int:0};if(E<=P*r)return{P,n:Infinity,int:Infinity};const n=Math.ceil(-Math.log(1-r*P/E)/Math.log(1+r));return{P,n,int:Math.max(0,E*n-P)}}
 function vLoans(){
   const ls=active(['LOAN']);return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Loans</h2><button class="btn s p" data-act="addAcct" data-k="LOAN">Add loan</button></div>
@@ -873,7 +992,7 @@ function vTax(){
      const gv=x=>{const g=x.lines.find(l=>l.a.startsWith('c:')&&cat(l.a.slice(2))?.name==='Capital gains');return g?g.cr-g.dr:0};const B=(b,t)=>cg.filter(x=>(x.gbucket||'Equity')===b&&(x.gterm||'ST')===t).reduce((q,x)=>q+gv(x),0);
      const eL=B('Equity','LT'),eS=B('Equity','ST'),dG=B('Debt (slab rate)','LT')+B('Debt (slab rate)','ST'),gL=B('Gold','LT'),gS=B('Gold','ST');const ltTax=Math.max(0,eL-12500000)*0.125,stTax=Math.max(0,eS)*0.2;
      return `<div class="stat"><div>Equity long-term<b>${R(eL)}</b></div><div>Tax-free allowance used<b>${R(Math.min(Math.max(eL,0),12500000))} / ₹1,25,000</b></div><div>Equity short-term<b>${R(eS)}</b></div><div>Debt funds (slab)<b>${R(dG)}</b></div><div>Gold<b>${R(gL+gS)}</b></div><div>Est. tax on equity gains<b>${R(Math.round((ltTax+stTax)*1.04))}</b></div></div>
-     ${cg.length?cg.map(x=>`<div class="row"><span class="pill">${h(dName(x.date))}</span><div class="g"><div class="t">${h(x.desc)}</div><div class="sm mut">${h(x.gbucket||'Equity')} · ${x.gterm==='LT'?'long-term':'short-term'}</div></div>${R(gv(x))}</div>`).join(''):'<p class="mut">No sales this year.</p>'}`})()}
+     ${cg.length?cg.map(x=>`<div class="row"><span class="pill">${h(dName(x.date))}</span><div class="g"><div class="t">${h(x.desc)}</div><div class="sm mut">${h(x.gbucket||'Equity')}${String(x.gbucket||'').startsWith('Insurance')?'':' · '+(x.gterm==='LT'?'long-term':'short-term')}</div></div>${R(gv(x))}</div>`).join(''):'<p class="mut">No sales this year.</p>'}`})()}
    <p class="sm mut">Equity and equity-oriented hybrid funds: over 12 months 12.5% on gains above ₹1.25L a year; under 12 months 20%. Debt funds bought after April 2023 are taxed at your slab rate. Gold ETFs: long-term after 12 months, gold funds after 24, at 12.5%. Holding period is measured from your first purchase, an approximation of first-in-first-out.</p></div></section>`;
 }
 function payslipForm(m0){const ex=m0&&S.tds[m0];const m=m0||monthAdd(curM(),-1);
@@ -1401,7 +1520,7 @@ function addTx(type=lastType,pre={}){
      TRANSFER:()=>`<label>From<select name="from">${aOpts(['BANK','CASH','OTHER'],pre.from)}</select></label><label>To<select name="to">${aOpts(['BANK','CASH','OTHER'],pre.to)}</select></label><p class="sm mut" style="margin:0">Not income or spending — your money just changes place.</p>`,
      CARD_PAY:()=>`<label>Card<select name="to">${aOpts(['CARD'],pre.to)}</select></label><label>Paid from<select name="from">${aOpts(liq,pre.from)}</select></label><p class="sm mut" style="margin:0">Reduces what you owe. The purchases were counted when you made them.</p>`,
      INVEST:()=>`<label>Investment<select name="to">${aOpts(['INVEST'],pre.to)}</select></label><label>Paid from<select name="from">${aOpts(liq,pre.from)}</select></label>`,
-     REDEEM:()=>`<label>Investment<select name="from">${aOpts(['INVEST'],pre.from)}</select></label><label>Received in<select name="to">${aOpts(liq,pre.to)}</select></label><label>Cost of units sold (₹) — blank = same as amount<input name="cost" inputmode="decimal"></label>`,
+     REDEEM:()=>`<label>Investment<select name="from">${aOpts(['INVEST'],pre.from)}</select></label><label>Received in<select name="to">${aOpts(liq,pre.to)}</select></label><label>Cost of units sold (₹) — blank = same as amount<input name="cost" inputmode="decimal" value="${pre.cost?pre.cost/100:''}"></label>`,
      REFUND:()=>`<label>Refunded to<select name="to">${aOpts(pay,pre.to)}</select></label><label>Reduces category<select name="cat">${cOpts('EXP',pre.cat)}</select></label>`,
      EMI:()=>`<label>Loan<select name="loan">${aOpts(['LOAN'],pre.id)}</select></label><label>Paid from<select name="from">${aOpts(liq,pre.from)}</select></label>`,
      LOAN_IN:()=>`<label>Loan<select name="loan">${aOpts(['LOAN'],pre.id)}</select></label><label>Received in<select name="to">${aOpts(liq,pre.to)}</select></label>`};
@@ -1412,10 +1531,11 @@ function addTx(type=lastType,pre={}){
    <div class="what" role="group" aria-label="What happened?">${WHAT.map(([k,n,d])=>`<button type="button" data-act="txType" data-t="${k}" aria-pressed="${k===groupOfType(type)}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>
    ${sub?`<div class="chips" style="margin:0">${sub.map(([k,n])=>`<button type="button" class="chip" data-act="txType" data-t="${k}" aria-pressed="${k===type}">${n}</button>`).join('')}</div>`:''}${fields}
    <div class="lbl">When</div><div class="crow"><button type="button" class="chip" data-act="pickDate" data-id="${T}" aria-pressed="${d0===T}">Today</button><button type="button" class="chip" data-act="pickDate" data-id="${Y}" aria-pressed="${d0===Y}">Yesterday</button><input type="date" name="date" aria-label="Pick a date" value="${h(d0)}" max="${addDays(T,370)}" style="min-height:40px;border-radius:999px;width:auto;padding:0 12px"></div>
-   <label>Note<input name="desc" maxlength="140" autocomplete="off" value="${h(pre.desc||'')}" placeholder="Merchant or note (optional)"></label>${pre.meta?`<input type="hidden" name="meta" value="${h(pre.meta)}">`:''}${pre.sub?`<input type="hidden" name="sub" value="${h(pre.sub)}">`:''}`;
+   <div id="inOpenBox" style="display:grid;gap:6px"></div>
+   <label>Note<input name="desc" maxlength="140" autocomplete="off" value="${h(pre.desc||'')}" placeholder="Merchant or note (optional)"></label>${pre.meta?`<input type="hidden" name="meta" value="${h(pre.meta)}">`:''}${pre.sub?`<input type="hidden" name="sub" value="${h(pre.sub)}">`:''}${pre.ins?`<input type="hidden" name="ins" value="${h(pre.ins)}">`:''}`;
   openSheet(pre.title||'What happened?',body,fd=>{const n0=S.tx.length;if(type==='INCOME'&&fd.ps_m!=null){const g=optAmt(fd.ps_gross),t=optAmt(fd.ps_tds),pf=optAmt(fd.ps_pf);if(g&&pf+t>g)throw new Error('PF + TDS cannot exceed gross')}saveTx(type,fd);if(type==='INCOME')savePayslip(fd,'ps_',fd.date);if(type==='EXPENSE'&&fd.cat&&fd.from)S.ui.catAcct[fd.cat]=fd.from;const ids=S.tx.slice(n0).map(t=>t.id);
     const label=(WHAT.find(w=>w[0]===groupOfType(type))||[])[1]||'Saved';toastUndo('Saved · '+label+' '+RT(toP(fd.amt)),()=>{S.tx=S.tx.filter(t=>!ids.includes(t.id));ver++;audit('undo','entry removed right after saving');changed();render();toast('Removed')})},'Save');
-  setTimeout(()=>{const a=$('#sf [name=amt]');a?.focus();balPreview()},40);
+  setTimeout(()=>{const a=$('#sf [name=amt]');a?.focus();balPreview();refreshInOpen()},40);
 }
 function balPreview(){const el=$('#balPrev');if(!el)return;const a=acct($('#sf [name=from]')?.value);const v=toP($('#sf [name=amt]')?.value||'0')||0;if(!a){el.textContent='';return}
   el.textContent=a.kind==='CARD'?`${a.name}: you’ll owe ${RT(bal(a)+v)} · ${RT(cardInfo(a).avail-v)} left on the limit`:`${a.name} after this: ${RT(bal(a)-v)}`}
@@ -1429,18 +1549,20 @@ function saveTx(type,fd){
    case'CARD_PAY':{const to=req(fd.to,'Choose a card'),fr=req(fd.from,'Choose an account');L=[{a:to,dr:a},{a:fr,cr:a}];break}
    case'INVEST':{const to=req(fd.to,'Add an investment account first'),fr=req(fd.from,'Choose an account');L=[{a:to,dr:a},{a:fr,cr:a}];break}
    case'REDEEM':{const fr=req(fd.from,'Choose an investment'),to=req(fd.to,'Choose an account');const cost=fd.cost?amt(fd.cost,'Check cost'):a;const ac0=acct(fr);const hold=bal(ac0);if(cost>hold)throw new Error('Cost is more than invested in this holding ('+RT(hold)+')');
-     postSale(ac0,a,cost,to,date,desc||('Sale · '+ac0.name));if(ac0.mv!=null)ac0.mv=Math.max(0,ac0.mv-a);return}
+     postSale(ac0,a,cost,to,date,desc||('Sale · '+ac0.name));if(ac0.mv!=null)ac0.mv=Math.max(0,ac0.mv-a);if(ac0.cls==='INS'&&bal(ac0)<=0){ac0.closed=true;ac0.mv=0}return}
    case'REFUND':{const to=req(fd.to,'Choose an account');need(cat(fd.cat),'Choose a category');L=[{a:to,dr:a},{a:'c:'+fd.cat,cr:a}];break}
-   case'WORK':{const fr=req(fd.from,'Choose an account');lastFrom=fr;L=[{a:'recv',dr:a},{a:fr,cr:a}];post({type,date,desc:desc||'Work expense',lines:L,claim:1});return}
+   case'WORK':{const fr=req(fd.from,'Choose an account');lastFrom=fr;L=applyInOpen([{a:'recv',dr:a},{a:fr,cr:a}],fd,date);post({type,date,desc:desc||'Work expense',lines:L,claim:1});return}
    case'REIMB':{const to=req(fd.to,'Choose an account');const due=bal(acct('recv'));if(a>due)throw new Error('More than pending claims ('+RT(due)+'). Record any extra as income.');L=[{a:to,dr:a},{a:'recv',cr:a}];break}
    case'WRITEOFF':{const due=bal(acct('recv'));if(a>due)throw new Error('Only '+RT(due)+' is pending');L=[{a:'c:'+need(catBy('Unreimbursed work')?.id,'Category missing'),dr:a},{a:'recv',cr:a}];break}
    case'EMI':{const ln=req(fd.loan,'Choose a loan'),fr=req(fd.from,'Choose an account');const lo=acct(ln);const P=bal(lo);let int=Math.round(P*(lo.rate||0)/1200);int=Math.min(int,a);let pr=a-int;if(pr>P){pr=P;int=a-P}
      L=[{a:fr,cr:a}];if(pr>0)L.push({a:ln,dr:pr});if(int>0)L.push({a:'c:'+need(catBy('Loan interest')?.id,'Category missing'),dr:int});break}
    case'LOAN_IN':{const ln=req(fd.loan,'Choose a loan'),to=req(fd.to,'Choose an account');L=[{a:to,dr:a},{a:ln,cr:a}];break}
   }
+  L=applyInOpen(L,fd,date);
   const meta=fd.meta&&/^sip:[\w-]+:\d{4}-\d{2}$/.test(fd.meta)?fd.meta:undefined;
   post({type,date,desc:desc||(type==='INVEST'&&!meta?'Lump sum · '+(acct(L[0].a)?.name||''):TXT[type]),lines:L,meta});
   if(fd.sub){const s=S.subs.find(x=>x.id===fd.sub);if(s){s.next=addMonths(s.next,s.cycle==='Y'?12:1);changed()}}
+  if(fd.ins){const p=S.ins.find(x=>x.id===fd.ins);if(p){p.renew=(p.type==='TERM'||p.type==='LIFE')?(insDates(p).find(x=>x>date)||''):addMonths(p.renew||date,INS_PER[p.freq]||12);changed()}}
 }
 function txDetail(id){
   const t=S.tx.find(x=>x.id===id);if(!t)return;const can=t.status==='POSTED'&&t.type!=='REVERSAL';
@@ -1640,7 +1762,7 @@ const toks=s=>new Set(String(s).toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/
 function matchAcct(name,isin,cls){if(isin){const a=active(['INVEST']).find(x=>x.isin===isin);if(a)return a}let best=null,bs=0;const A=toks(name);for(const a of active(['INVEST'])){if(cls&&(cls==='ETF')!==(a.cls==='ETF'))continue;if(a.isin&&isin&&a.isin!==isin)continue;const B=toks(a.name);if(!A.size||!B.size)continue;let n=0;for(const w of B)if(A.has(w))n++;const sc=n/Math.min(A.size,B.size);if(sc>bs){bs=sc;best=a}}return bs>=0.5?best:null}
 function firstBuy(a){let d=null;for(const t of S.tx){const ty=t.type==='REVERSAL'?null:t.type;if(!ty||t.status!=='POSTED')continue;if(t.lines.some(l=>l.a===a.id&&l.dr>0)&&(ty==='INVEST'||ty==='OPENING')&&(!d||t.date<d))d=t.date}return d}
 function gainTerm(a,date){const f=firstBuy(a);if(!f)return 'ST';const lim=acOf(a)==='GOLD'?(a.cls==='ETF'?365:730):365;return daysBetween(f,date)>lim?'LT':'ST'}
-function taxBucket(a){const ac=acOf(a);return ac==='DEBT'?'Debt (slab rate)':ac==='GOLD'?'Gold':'Equity'}
+function taxBucket(a){if(a.cls==='INS')return 'Insurance maturity (usually tax-free, sec 10(10D))';const ac=acOf(a);return ac==='DEBT'?'Debt (slab rate)':ac==='GOLD'?'Gold':'Equity'}
 function postSale(a,proceeds,costOut,to,date,desc){
   const gc=catBy('Capital gains').id;const L=[{a:to,dr:proceeds},{a:a.id,cr:costOut}];const g=proceeds-costOut;if(g>0)L.push({a:'c:'+gc,cr:g});if(g<0)L.push({a:'c:'+gc,dr:-g});
   const e=post({type:'REDEEM',date,desc,lines:L,gterm:gainTerm(a,date),gbucket:taxBucket(a)});return e;
@@ -1771,15 +1893,6 @@ function subForm(s){
    <div class="two"><label>Next date<input type="date" name="next" required value="${h(s?.next||today())}"></label><label>Paid from<select name="acct">${aOpts(['BANK','CASH','CARD'],s?.acct)}</select></label></div><label>Category<select name="cat">${cOpts('EXP',s?.cat||catBy('Subscriptions')?.id)}</select></label><label class="ck"><input type="checkbox" name="on" ${!s||s.on?'checked':''}> Active</label>${s?`<button type="button" class="btn s d" data-act="delSub" data-id="${h(s.id)}">Delete</button>`:''}`,fd=>{
     const x=s||{id:uid()};x.name=need(fd.name.trim(),'Name it');x.amt=amt(fd.amt);x.cycle=fd.cycle;x.next=need(fd.next,'Pick date');x.acct=need(fd.acct,'Choose account');x.cat=fd.cat;x.on=!!fd.on;if(!s)S.subs.push(x);audit('subscription',x.name);changed()});
 }
-function insForm(i){
-  openSheet(i?'Edit policy':'Add policy',`<label>Type<select name="type">${opt(Object.entries(INSTYPE),i?.type||'TERM')}</select></label><label>Insurer & plan<input name="insurer" required maxlength="60" value="${h(i?.insurer||'')}"></label>
-   <div class="two"><label>Cover / sum assured (₹)<input name="cover" inputmode="decimal" required value="${i?i.cover/100:''}"></label><label>Premium (₹)<input name="premium" inputmode="decimal" required value="${i?i.premium/100:''}"></label></div>
-   <div class="two"><label>Paid<select name="freq">${opt([['Y','Yearly'],['M','Monthly']],i?.freq||'Y')}</select></label><label>Next renewal<input type="date" name="renew" value="${h(i?.renew||'')}"></label></div>
-   <div class="two"><label>Nominee<input name="nominee" maxlength="40" value="${h(i?.nominee||'')}"></label><label>Policy no. (last 4 only)<input name="last4" maxlength="4" inputmode="numeric" value="${h(i?.last4||'')}"></label></div>
-   <label>Who / what is covered<input name="covers" maxlength="80" value="${h(i?.covers||'')}" placeholder="Self, parents · or vehicle model"></label>
-   <label class="ck"><input type="checkbox" name="emp" ${i?.emp?'checked':''}> Provided by employer (ends if you change jobs)</label>${i?`<button type="button" class="btn s d" data-act="delIns" data-id="${h(i.id)}">Delete policy</button>`:''}`,fd=>{
-    const x=i||{id:uid()};x.type=fd.type;x.insurer=need(fd.insurer.trim(),'Insurer required');x.cover=amt(fd.cover,'Enter cover');x.premium=amt(fd.premium,'Enter premium');x.freq=fd.freq;x.renew=fd.renew;x.nominee=fd.nominee.trim();x.last4=last4(fd.last4);x.covers=(fd.covers||'').trim().slice(0,80);x.emp=!!fd.emp;if(!i)S.ins.push(x);audit('insurance',x.insurer);changed()});
-}
 const PROTECTED_CATS=['Salary','Allowances','Capital gains','Unreimbursed work','Untracked spending','Loan interest','Other income','Insurance premium','Subscriptions'];
 function catDelSheet(id){
   const c=cat(id);const n=S.tx.filter(t=>t.lines.some(l=>l.a==='c:'+id)).length;const others=S.cats.filter(x=>x.kind===c.kind&&x.id!==id);
@@ -1807,12 +1920,12 @@ document.addEventListener('click',e=>{
    corr:()=>{showCorr=b.checked;render()},
    txType:()=>{const keep=Object.fromEntries(new FormData($('#sf')));addTx(b.dataset.t,{amt:toP(keep.amt)>0?toP(keep.amt):0,date:keep.date,desc:keep.desc})},
    pickCat:()=>{$('#sf [name=cat]').value=id;document.querySelectorAll('#catRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));$('#catMore').value='';const pa=S.ui?.catAcct?.[id];if(pa&&acct(pa)){$('#sf [name=from]').value=pa;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c.dataset.id===pa))}balPreview()},
-   upAll:()=>{upAll=true;render()},
-   pickAcc:()=>{$('#sf [name=from]').value=id;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));if($('#accMore'))$('#accMore').value='';balPreview()},
+   upAll:()=>{upAll=true;render()},actF:()=>{actF=id;render()},
+   pickAcc:()=>{setTimeout(refreshInOpen,0);$('#sf [name=from]').value=id;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));if($('#accMore'))$('#accMore').value='';balPreview()},
    addEmi:()=>emiForm(),emiMode:()=>emiForm(null,b.dataset.t),editEmi:()=>emiForm(S.cardEmis.find(x=>x.id===id)),foreEmi:()=>emiForeclose(id),
    delEmi:()=>confirmSheet('Delete this EMI? Interest entries it added are reversed; the purchase itself stays in your spending.',()=>{const e=S.cardEmis.find(x=>x.id===id);for(const t of S.tx)if(t.status==='POSTED'&&(t.meta||'').startsWith('emi:'+id+':'))reverse(t.id);e.status='DELETED';audit('card EMI deleted',e.desc);changed()},'Delete'),
    wizNext:()=>wizGo(wizI+1),wizBack:()=>wizGo(wizI-1),
-   pickDate:()=>{$('#sf [name=date]').value=id;b.parentElement.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c===b))},
+   pickDate:()=>{setTimeout(refreshInOpen,0);$('#sf [name=date]').value=id;b.parentElement.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c===b))},
    addTx:()=>addTx(b.dataset.t||undefined,{id}),txDetail:()=>txDetail(id),
    rev:()=>confirmSheet('Reverse this entry? A mirror entry is posted on the same date; both stay in history.',()=>{reverse(id);toast('Reversed')},'Reverse'),
    correct:()=>{const t=S.tx.find(x=>x.id===id);if(/^(claim|payout):/.test(t.meta||'')){closeSheet();go('more','reimb');toast('Edit or undo this from Work claims');return}reverse(id);render();const acc=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.cr)?.a,to=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.dr)?.a,cl=t.lines.find(l=>l.a.startsWith('c:'))?.a.slice(2);
@@ -1821,14 +1934,16 @@ document.addEventListener('click',e=>{
    kindSel:()=>{},
    recon:()=>reconSheet(id),
    payCard:()=>{const a=acct(id),c=cardInfo(a);addTx('CARD_PAY',{to:id,amt:c.remaining||c.out,desc:a.name+' bill'})},
-   mv:()=>{const a=acct(id);if(fdValue(a)!=null)return openSheet('Value · '+a.name,`<p style="margin:0">This deposit’s value is worked out from its rate and dates: <b>${R(fdValue(a))}</b> today${a.maturity&&a.cls==='FD'?', '+R(fdValue(a,a.maturity))+' at maturity on '+h(dName(a.maturity)+' '+a.maturity.slice(0,4)):''}.</p><p class="sm mut" style="margin:0">To type your own figure instead, tap Edit and set “FD/RD interest” to “I’ll update the value myself”.</p>`,null);openSheet('Market value · '+a.name,`<label>Current value (₹)<input name="mv" inputmode="decimal" required value="${a.mv!=null?a.mv/100:''}"></label><p class="sm mut" style="margin:0">From your fund app, or units × NAV. Invested cost (${RT(bal(a))}) is not changed.</p>`,fd=>{const v=toP(fd.mv);if(!(v>=0))throw new Error('Enter value');a.mv=v;a.mvDate=today();audit('market value',a.name+' '+RT(v));changed()})},
+   mv:()=>{const a=acct(id);if(fdValue(a)!=null)return openSheet('Value · '+a.name,`<p style="margin:0">This holding’s value is worked out automatically: <b>${R(fdValue(a))}</b> today${a.maturity&&a.cls==='FD'?', '+R(fdValue(a,a.maturity))+' at maturity on '+h(dName(a.maturity)+' '+a.maturity.slice(0,4)):''}.</p><p class="sm mut" style="margin:0">To type your own figure instead, tap Edit and set “FD/RD interest” to “I’ll update the value myself”.</p>`,null);openSheet('Market value · '+a.name,`<label>Current value (₹)<input name="mv" inputmode="decimal" required value="${a.mv!=null?a.mv/100:''}"></label><p class="sm mut" style="margin:0">From your fund app, or units × NAV. Invested cost (${RT(bal(a))}) is not changed.</p>`,fd=>{const v=toP(fd.mv);if(!(v>=0))throw new Error('Enter value');a.mv=v;a.mvDate=today();audit('market value',a.name+' '+RT(v));changed()})},
    addGoal:()=>goalForm(),editGoal:()=>goalForm(S.goals.find(g=>g.id===id)),delGoal:()=>{S.goals=S.goals.filter(g=>g.id!==id);audit('delete goal',id);changed();closeSheet();render()},
    addSip:()=>sipForm(),editSip:()=>sipForm(S.sips.find(s=>s.id===id)),
    sipDo:()=>{const s=S.sips.find(x=>x.id===id);const m=curM();const sch=onDay(+m.slice(0,4),+m.slice(5)-1,s.day);addTx('INVEST',{to:s.to,from:s.from,amt:s.amt,desc:'SIP · '+s.name,date:sch>today()?today():sch,meta:'sip:'+s.id+':'+m,title:'SIP paid'})},
    addSub:()=>subForm(),editSub:()=>subForm(S.subs.find(s=>s.id===id)),
    subPay:()=>{const s=S.subs.find(x=>x.id===id);addTx('EXPENSE',{from:s.acct,cat:s.cat,amt:s.amt,desc:s.name,date:s.next<=today()?s.next:today(),sub:s.id})},
    addIns:()=>insForm(),editIns:()=>insForm(S.ins.find(i=>i.id===id)),
-   insPay:()=>{const i=S.ins.find(x=>x.id===id);addTx('EXPENSE',{cat:catBy('Insurance premium')?.id,amt:i.premium,desc:INSTYPE[i.type]+' premium · '+i.insurer})},
+   insPay:()=>{const i=S.ins.find(x=>x.id===id);const a=i.type==='LIFE'&&i.acct&&acct(i.acct);const dd=i.renew&&i.renew<=today()?i.renew:today();if(a)addTx('INVEST',{to:a.id,amt:i.premium,desc:'Premium · '+i.insurer,date:dd,ins:i.id,title:'Premium paid'});else addTx('EXPENSE',{cat:catBy('Insurance premium')?.id,amt:i.premium,desc:INSTYPE[i.type]+' premium · '+i.insurer,date:dd,ins:i.id})},
+   insMature:()=>{const i=S.ins.find(x=>x.id===id);const a=acct(i.acct);if(!a)return;addTx('REDEEM',{from:a.id,amt:i.maturityAmt||bal(a),cost:bal(a),date:i.maturity<=today()?i.maturity:today(),desc:'Maturity · '+i.insurer,title:'Policy matured'})},
+   coverYears:()=>openSheet('Life cover needed',`<label>Years of household spending your family should be able to cover<input name="y" type="number" min="3" max="30" value="${S.profile.coverYears||10}"></label><p class="sm mut" style="margin:0">10–15 years is common; more if children are young.</p>`,fd=>{const y=+fd.y;if(!(y>=3&&y<=30))throw new Error('Choose 3–30 years');S.profile.coverYears=y;changed()}),
    addScore:()=>openSheet('Credit score',`<div class="two"><label>Score<input name="score" type="number" min="300" max="900" required></label><label>Date<input type="date" name="date" value="${today()}"></label></div><label>Bureau<select name="bureau">${opt([['CIBIL','CIBIL'],['Experian','Experian'],['Equifax','Equifax'],['CRIF','CRIF High Mark']],'CIBIL')}</select></label>`,fd=>{const s=+fd.score;if(!(s>=300&&s<=900))throw new Error('Score is 300–900');S.scores.push({score:s,date:fd.date||today(),bureau:fd.bureau});changed()}),
    addCat:()=>catForm(),editCat:()=>catForm(cat(id)),
    prepay:()=>{const a=acct(id);openSheet('Prepay '+a.name,`<label>One-time prepayment (₹)<input name="x" inputmode="decimal" required></label><div id="ppOut" class="sm"></div>`,fd=>{const x=amt(fd.x);const c0=loanCalc(a);const P=c0.P-x;if(P<=0){$('#ppOut').innerHTML='Clears the loan.';return false}
@@ -1884,7 +1999,9 @@ document.addEventListener('click',e=>{
   if(run){try{const r=run();if(r instanceof Promise)r.catch(er=>toast(er.message))}catch(er){const se=$('#serr');if(se)se.textContent=er.message;else toast(er.message)}}
 });
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.plsl!=null){plSlide();return}if(e.target.name==='amt'&&$('#balPrev'))balPreview();if(e.target.id==='q'){q=e.target.value;const pos=e.target.selectionStart;render();const n=$('#q');n.focus();n.setSelectionRange(pos,pos)}});
-document.addEventListener('change',e=>{
+document.addEventListener('change',e=>{if(e.target.closest&&e.target.closest('#sf')&&!String(e.target.name||'').startsWith('inOpen_'))setTimeout(refreshInOpen,0);
+  if(e.target.dataset.act==='insType'){insToggle();return}
+  if(e.target.id==='actAcc'){actAcc=e.target.value;render();return}
   if(e.target.id==='accMore'&&e.target.value){$('#sf [name=from]').value=e.target.value;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'));balPreview()}
   if(e.target.id==='catMore'&&e.target.value){$('#sf [name=cat]').value=e.target.value;document.querySelectorAll('#catRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'))}
   if(e.target.dataset.act==='kindSel'){acctForm(e.target.value)}
