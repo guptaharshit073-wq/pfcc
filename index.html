@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src 'none'; worker-src blob:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src 'none'; worker-src blob:; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
@@ -217,6 +217,7 @@ function validLine(l){
   if(l.a==='eq:open'||l.a==='eq:adj')return true;
   return !!acct(l.a);
 }
+let mvHold=false;
 function post(t){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(t.date||''))throw new Error('Pick a valid date');
   if(!Array.isArray(t.lines)||t.lines.length<2)throw new Error('An entry needs two sides');
@@ -233,7 +234,12 @@ function post(t){
   if(t.type==='CARD_PAY'&&!t.lines.some(l=>l.dr&&acct(l.a)?.kind==='CARD'))throw new Error('A card payment must reduce a card');
   const e={id:uid(),type:t.type,ot:t.ot,date:t.date,desc:String(t.desc||'').slice(0,140),lines:t.lines.map(l=>({a:l.a,dr:l.dr,cr:l.cr})),status:'POSTED',at:new Date().toISOString()};
   if(t.rev)e.rev=t.rev;if(t.claim)e.claim=1;if(t.meta)e.meta=t.meta;if(t.gterm)e.gterm=t.gterm;if(t.gbucket)e.gbucket=t.gbucket;
-  S.tx.push(e);audit('post',TXT[e.type]+' '+RT(d)+' '+e.desc);changed();return e;
+  S.tx.push(e);
+  // keep a holding's current value in step with new money in or out (SIP, lump sum, PF), and undo it on reversal
+  if(!mvHold){const src=t.type==='REVERSAL'?S.tx.find(x=>x.id===t.rev):e;
+    if(src&&(ty==='INVEST'||(src.meta||'').startsWith('pf:')))for(const l of e.lines){const a=acct(l.a);if(a&&a.kind==='INVEST'&&a.mv!=null)a.mv=Math.max(0,a.mv+l.dr-l.cr)}
+    if(t.type==='REVERSAL'&&ty==='REDEEM'&&src){const inv=src.lines.find(l=>l.cr&&acct(l.a)?.kind==='INVEST'),pr=src.lines.find(l=>l.dr&&!l.a.startsWith('c:')&&acct(l.a)?.kind!=='INVEST');const a=inv&&acct(inv.a);if(a&&a.mv!=null&&pr)a.mv+=pr.dr}}
+  audit('post',TXT[e.type]+' '+RT(d)+' '+e.desc);changed();return e;
 }
 function reverse(id){
   const o=S.tx.find(t=>t.id===id);
@@ -302,6 +308,23 @@ function emiSchedule(e){
   return rows;
 }
 function emiLocked(card,d){let L=0;for(const e of S.cardEmis||[]){if(e.card!==card||(e.since||e.conv)>d||e.status==='DELETED')continue;if(e.closedOn&&e.closedOn<=d)continue;L+=emiSchedule(e).filter(r=>r.date>d).reduce((x,r)=>x+r.principal,0)}return L}
+function rdValue(a,d){
+  const st=a.fdStart;const inst=+a.rdAmt||0;if(!st||!inst)return null;const P=bal(a,d);if(P<=0)return null;
+  const end=a.maturity&&a.maturity<d?a.maturity:d;const q=+a.rate/400;const g=dt=>Math.pow(1+q,4*Math.max(0,daysBetween(dt,end))/365);
+  const deps=[];const op=openingOf(a);
+  if(op.tot>0){const n=Math.max(1,Math.round(op.tot/inst));for(let k=0;k<n;k++)deps.push([addMonths(st,k),op.tot/n])}
+  for(const t of S.tx){if(t.status!=='POSTED'||t.type==='OPENING'||t.type==='REVERSAL'||t.date>d)continue;for(const l of t.lines)if(l.a===a.id&&l.dr>0)deps.push([t.date,l.dr])}
+  let tot=0,v=0;for(const[dt,x]of deps){tot+=x;v+=x*g(dt)}if(!tot)return null;
+  return Math.round(P<tot?v*P/tot:v);
+}
+function fdValue(a,d=today()){
+  if(a&&a.kind==='INVEST'&&a.cls==='RD'&&+a.rate>0&&(!a.fdPay||a.fdPay==='C'))return rdValue(a,d);
+  if(!a||a.kind!=='INVEST'||a.cls!=='FD'||!(+a.rate>0)||(a.fdPay&&a.fdPay!=='C'))return null;
+  const st=a.fdStart||openingOf(a).date;if(!st)return null;const P=bal(a);if(P<=0)return null;
+  const end=a.maturity&&a.maturity<d?a.maturity:d;const days=Math.max(0,daysBetween(st,end));const ten=a.maturity?daysBetween(st,a.maturity):days;const r=+a.rate/100;
+  return Math.round(ten<=182?P*(1+r*days/365):P*Math.pow(1+r/4,4*days/365));
+}
+function fdSync(){const T=today();for(const a of active(['INVEST'])){const v=fdValue(a,T);if(v!=null&&(a.mv!==v||a.mvDate!==T)){a.mv=v;a.mvDate=T;if(!demo)changed()}}}
 function emiSync(upto=today()){
   for(const e of S.cardEmis||[]){if(e.status!=='ACTIVE'||!acct(e.card))continue;e.posted=e.posted||[];
     for(const r of emiSchedule(e)){if(r.date>upto)break;if(e.posted.includes(r.k))continue;const chg=r.intCharged+r.gst;
@@ -422,7 +445,7 @@ function insights(){
   if(se6>0&&si6>0){const eg=pct(se3-se6,se6),ig=pct(si3-si6,si6);if(eg>ig+5&&eg>8)out.push([1,'Lifestyle creep: spending up '+eg.toFixed(0)+'%','Your last 3 months cost more than the 3 before, faster than income ('+ig.toFixed(0)+'%).'])}
   const subT=S.subs.filter(s=>s.on).reduce((x,s)=>x+(s.cycle==='Y'?s.amt/12:s.amt),0);if(subT>0)out.push([1,'Subscriptions cost '+RT(subT)+' a month','That is '+RT(subT*12)+' a year. Cancel any you have not used in 30 days.']);
   const ct=claimTotals();if(ct.n)out.push([ct.late?2:1,RT(ct.total)+' in work claims pending',ct.late?ct.late+' claim(s) are past their expected 25th payout. Follow up with finance.':'Expected by '+dName(ct.next)+'. Allowances count as income only once paid.']);
-  if(!S.checkins[curM()]&&S.accounts.some(a=>!a.sys))out.push([2,'Month-start check-in pending','Salary and TDS, CAMS values, bank balances and card limits keep every number here honest.']);
+  if(!S.checkins[curM()]&&S.accounts.some(a=>!a.sys))out.push([2,'Month-start check-in pending','Salary and TDS, investment values, bank balances and card limits keep every number here honest.']);
   const hi=S.ins.filter(i=>i.type==='HEALTH');if(hi.length&&hi.every(i=>i.emp))out.push([1,'Health cover is only through your employer','It ends if you switch jobs. A personal ₹10L+ policy bought young costs less and keeps waiting periods running.']);
   const pl=plan();if(pl.idle>500000)out.push([1,RT(pl.idle)+' idle in bank beyond your buffer','Your emergency fund and a month of spending are covered. See Wealth → where the next rupee goes.']);
   for(const g of S.goals){const gc=goalCalc(g);if(!gc.on&&gc.need>0)out.push([1,g.name+' needs '+RT(gc.need)+'/month','Current SIPs into its accounts: '+RT(gc.sip)+'. Link or raise a SIP to stay on track.'])}
@@ -512,7 +535,7 @@ function renderBanner(){
 }
 function chrome(on){$('#nav').hidden=!on;$('#fab').hidden=!on;$('#lockBtn').hidden=!on;$('#lockBtn').textContent=demo?'Exit demo':'Lock'}
 function render(){
-  if(!S)return;emiSync();chrome(true);renderBanner();
+  if(!S)return;emiSync();fdSync();chrome(true);renderBanner();
   document.querySelectorAll('.nav button').forEach(b=>{if(b.dataset.v===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   const V={home:vHome,activity:vActivity,cards:vCards,wealth:vWealth,more:vMore}[view]||vHome;
   $('#view').innerHTML=V();afterRender();
@@ -549,7 +572,12 @@ function safeToSpend(){
   const m=curM(),cm=monthStats(m);const inc=cm.inc||avgInc();const sip=S.sips.filter(x=>x.on).reduce((x,y)=>x+y.amt,0);const inv=Math.max(sip,cm.inv);
   const fp=[1,2,3].map(i=>monthStats(monthAdd(m,-i)).fixed).filter(v=>v>0);const fixed=Math.max(fp.length?Math.round(fp.reduce((a,b)=>a+b,0)/fp.length):0,cm.fixed);
   const varSpent=Math.max(0,cm.exp-cm.fixed);const pool=inc-inv-fixed;const left=pool-varSpent;const[y,mm]=m.split('-').map(Number);const dl=dim(y,mm-1)-(+today().slice(8))+1;
-  return{inc,usedAvg:!cm.inc,inv,fixed,varSpent,pool,left,perDay:left/dl,dl};
+  // never more than the money actually there: bank + cash, minus what all cards owe now (billed + unbilled; future EMI principal excluded), minus SIPs and bills still due this month
+  const me=onDay(y,mm-1,31);const cashIn=active(['BANK','CASH']).reduce((x,a)=>x+Math.max(0,bal(a)-(a.minBal||0)),0);
+  const cardDue=active(['CARD']).reduce((x,a)=>{const c=cardInfo(a);return x+Math.max(0,c.remaining)+Math.max(0,c.unbilled)},0);
+  const due=S.sips.filter(s=>s.on&&!sipDone(s,m)).reduce((x,s)=>x+s.amt,0)+S.subs.filter(s=>s.on&&s.next<=me).reduce((x,s)=>x+s.amt,0);
+  const cashLeft=cashIn-cardDue-due;const budgetLeft=left;const cap=cashLeft<budgetLeft;const L=cap?cashLeft:budgetLeft;
+  return{inc,usedAvg:!cm.inc,inv,fixed,varSpent,pool,left:L,budgetLeft,cashLeft,cashIn,cardDue,due,cap,perDay:L/dl,dl};
 }
 function vHome(){
   const p=position(),cm=monthStats(curM()),lm=monthStats(monthAdd(curM(),-1)),hl=health(),ins=insights(),up=upcoming(),f=fi();
@@ -560,7 +588,7 @@ function vHome(){
    <div><div class="sm">Safe to spend in ${h(mName(curM()).split(' ')[0])}</div><div class="safe ${sf.left<0?'bad':''}">${R(sf.left)}</div>
    <div class="sm">${sf.left>=0?'About <b class="amt">'+h(RT(sf.perDay))+'</b> a day for the next '+sf.dl+' days':'Over plan by '+R(-sf.left)+' this month'}</div>
    <div class="bar" style="margin-top:12px;height:9px"><i class="${sf.left<0?'o':''}" style="width:${sf.pool>0?Math.min(100,sf.varSpent/sf.pool*100).toFixed(0):100}%"></i></div>
-   <div class="brk"><span>Income ${R(sf.inc)}${sf.usedAvg?' (avg)':''}</span><span>− Investing ${R(sf.inv)}</span><span>− Bills ${R(sf.fixed)}</span><span>− Spent ${R(sf.varSpent)}</span></div></div>
+   <div class="brk"><span>Income ${R(sf.inc)}${sf.usedAvg?' (avg)':''}</span><span>− Investing ${R(sf.inv)}</span><span>− Bills ${R(sf.fixed)}</span><span>− Spent ${R(sf.varSpent)}</span></div>${sf.cap?`<div class="sm" style="margin-top:6px;opacity:.9">Capped by money in hand, not the budget (${R(sf.budgetLeft)}):</div><div class="brk"><span>Banks ${R(sf.cashIn)}</span><span>− Card dues ${R(sf.cardDue)}</span><span>− SIPs & bills due ${R(sf.due)}</span></div>`:''}</div>
    <div><div class="mini"><div>Net worth<b>${R(p.nw)}</b></div><div>FI progress<b>${f.progress.toFixed(1)}%</b></div><div>Health<b>${hl.score}/100</b></div></div>
    <div class="sm" style="opacity:.85;margin:12px 0 4px">Income <span style="display:inline-block;width:10px;height:10px;background:#a78bfa;border-radius:3px"></span> vs spending <span style="display:inline-block;width:10px;height:10px;background:#fb7185;border-radius:3px"></span> · 12 months</div><div class="fig" style="min-height:150px"><svg data-fig="flow" role="img" aria-label="Monthly income and spending, last 12 months"></svg></div></div>
   </div></section>
@@ -721,11 +749,11 @@ function vWealth(){
   <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Investments</h2><button class="btn s p" data-act="addAcct" data-k="INVEST">Add</button></div>
    <div class="card" style="margin-top:10px"><div class="stat"><div>Invested (cost)<b>${R(p.cost)}</b></div><div>Market value<b>${R(p.value)}</b></div><div>Gain<b class="${p.value-p.cost<0?'bad':'good'}">${R(p.value-p.cost)}</b></div><div>Return<b>${p.cost?pct(p.value-p.cost,p.cost).toFixed(1)+'%':'—'}</b></div></div>
    ${inv.length?`<div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th>Holding</th><th class="n">Cost</th><th class="n">Value</th><th class="n">Gain</th><th>Valued</th><th></th></tr></thead><tbody>${inv.map(a=>{const c=bal(a),v=mv(a);return `<tr><td data-l="Holding"><b>${h(a.name)}</b><div class="sm mut">${h(ICLASS[a.cls]||'')} · ${h(ACN[acOf(a)])}${a.ef?' · emergency fund':''}${a.costApprox?' · cost estimated':''}</div>${a.elss?`<span class="pill hot">ELSS · first units free ${h(firstBuy(a)?dName(addMonths(firstBuy(a),36))+' '+addMonths(firstBuy(a),36).slice(0,4):'3 yrs after purchase')}</span>`:''}${(()=>{const sg=sipSuggest(a);return sg?`<div class="sm" style="margin-top:4px">Looks like a ${h(RT(sg.amt))}/month SIP (${h(mName(sg.months[0]))}, ${h(mName(sg.months[1]))}). <button class="btn s" data-act="sipMake" data-id="${h(a.id)}">Create SIP</button></div>`:''})()}</td><td class="n" data-l="Cost">${R(c)}</td><td class="n" data-l="Value">${R(v)}</td><td class="n ${v-c<0?'bad':'good'}" data-l="Gain">${R(v-c)}</td><td data-l="Valued" class="sm mut">${a.mvDate?h(dName(a.mvDate)):'at cost'}</td><td data-l=""><button class="btn s" data-act="mv" data-id="${h(a.id)}">Update value</button> <button class="btn s" data-act="editAcct" data-id="${h(a.id)}">Edit</button></td></tr>`}).join('')}</tbody></table></div>`:'<p class="mut">No investments yet.</p>'}
-   <p class="sm mut">Cost comes from the ledger (what you put in). Market value is what you enter from your CAMS statement or app, and is kept separate.</p></div></section>
+   <p class="sm mut">Invested comes from the ledger (what you put in). Current value moves with SIPs, lump sums and sales, grows automatically for FDs and RDs, and can be refreshed from your fund app with Update value.</p></div></section>
   <section class="sec"><div class="card"><h3>Investments by asset type</h3>${(()=>{const al=allocType(),t=Object.values(al).reduce((x,y)=>x+y,0)||1;return Object.entries(al).filter(x=>x[1]>0).map(([k,v])=>`<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${h(ACN[k])}</span><span>${R(v)} <span class="sm mut">${(v/t*100).toFixed(0)}%</span></span></div><div class="bar"><i style="width:${(v/t*100).toFixed(0)}%"></i></div></div>`).join('')||'<p class="mut">Nothing yet.</p>'})()}</div></section>
   <section class="sec"><div class="card"><h3>All assets</h3>${al.map(([k,v])=>`<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${h(k)}</span><span>${R(v)} <span class="sm mut">${(v/at*100).toFixed(0)}%</span></span></div><div class="bar"><i style="width:${(v/at*100).toFixed(0)}%"></i></div></div>`).join('')||'<p class="mut">Nothing yet.</p>'}</div></section></div>`;
 }
-const MENU=[['checkin','Month-start check-in','Salary, CAMS, balances, limits'],['accounts','Accounts','Banks, cash, loans · reconcile'],['plans','Bills & SIPs','Subscriptions, recurring, SIP schedule'],['reimb','Work claims','Pending reimbursements'],['insurance','Insurance','Policies, cover, renewals'],['loans','Loans','EMIs and prepayment'],['tax','Tax','New-regime estimate'],['score','Credit score','Score history'],['cats','Categories','Budgets and fixed costs'],['profile','Profile & FI','Age, salary, assumptions'],['security','Security & data','Passphrase, backup, audit']];
+const MENU=[['checkin','Month-start check-in','Salary, values, balances, limits'],['accounts','Accounts','Banks, cash, loans · reconcile'],['plans','Bills & SIPs','Subscriptions, recurring, SIP schedule'],['reimb','Work claims','Pending reimbursements'],['insurance','Insurance','Policies, cover, renewals'],['loans','Loans','EMIs and prepayment'],['tax','Tax','New-regime estimate'],['score','Credit score','Score history'],['cats','Categories','Budgets and fixed costs'],['profile','Profile & FI','Age, salary, assumptions'],['security','Security & data','Passphrase, backup, audit']];
 
 const PROMPTS={
  brief:'You are a calm, precise personal CFO for a salaried professional in India working toward early financial independence. Using ONLY the JSON data below, write today’s money briefing. Format: one bold headline line, then 3–4 short bullet points (what happened, what is due, how the month is pacing), then one bullet starting "Do today:" with a single concrete action. Under 130 words. Use ₹ with Indian digit grouping (lakh/crore). Never invent numbers; if data is thin, say what to log. No product or fund names.',
@@ -763,7 +791,7 @@ function vMore(){
 function vAccounts(){
   const groups=[['BANK','Bank accounts'],['CASH','Cash'],['CARD','Credit cards'],['INVEST','Investments'],['LOAN','Loans'],['OTHER','Other assets'],['RECEIVABLE','Receivables']];
   return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Accounts</h2><button class="btn s p" data-act="addAcct">Add account</button></div>
-  ${groups.map(([k,n])=>{const as=S.accounts.filter(a=>a.kind===k);if(!as.length)return '';return `<div class="card" style="margin-top:10px"><h3>${h(n)}</h3>${as.map(a=>{const rc=S.recon.filter(r=>r.a===a.id).pop();return `<div class="row"><div class="g"><div class="t">${h(a.name)}${a.closed?' <span class="pill">closed</span>':''}</div><div class="sm mut">${a.kind==='RECEIVABLE'?(()=>{const ct=claimTotals();return 'Actuals '+RT(bal(a))+' + DA '+RT(ct.da)+' + fuel '+RT(ct.fuel)+' · total expected from pending claims. Allowances count as income when paid.'})():(a.last4?'•••• '+h(a.last4)+' · ':'')+(rc?'reconciled '+h(dName(rc.date)):'not reconciled')+(a.minBal?' · min balance '+RT(a.minBal):'')}</div></div>${R(k==='INVEST'?mv(a):k==='RECEIVABLE'?bal(a)+claimTotals().allow:bal(a))}
+  ${groups.map(([k,n])=>{const as=S.accounts.filter(a=>a.kind===k);if(!as.length)return '';const gt=as.filter(a=>!a.closed).reduce((x,a)=>x+(k==='INVEST'?mv(a):bal(a)),0);return `<div class="card" style="margin-top:10px"><h3 style="display:flex;gap:8px;align-items:baseline"><span style="flex:1">${h(n)}</span>${k==='RECEIVABLE'?'':`<span class="n" title="${k==='CARD'?'Total owed on all cards':k==='INVEST'?'Total current value':k==='LOAN'?'Total outstanding':'Total'}">${k==='CARD'||k==='LOAN'?'Owed ':'Total '}${R(gt)}</span>`}</h3>${as.map(a=>{const rc=S.recon.filter(r=>r.a===a.id).pop();return `<div class="row"><div class="g"><div class="t">${h(a.name)}${a.closed?' <span class="pill">closed</span>':''}</div><div class="sm mut">${a.kind==='RECEIVABLE'?(()=>{const ct=claimTotals();return 'Actuals '+RT(bal(a))+' + DA '+RT(ct.da)+' + fuel '+RT(ct.fuel)+' · total expected from pending claims. Allowances count as income when paid.'})():(a.last4?'•••• '+h(a.last4)+' · ':'')+(rc?'reconciled '+h(dName(rc.date)):'not reconciled')+(a.minBal?' · min balance '+RT(a.minBal):'')}</div></div>${R(k==='INVEST'?mv(a):k==='RECEIVABLE'?bal(a)+claimTotals().allow:bal(a))}
    ${a.sys?'':`${k==='INVEST'?`<button class="btn s" data-act="mv" data-id="${h(a.id)}">Value</button>`:`<button class="btn s" data-act="recon" data-id="${h(a.id)}">Reconcile</button>`}<button class="btn s" data-act="editAcct" data-id="${h(a.id)}">Edit</button>`}</div>`}).join('')}</div>`}).join('')}
   <p class="sm mut">Reconciling compares the app’s calculated balance with the real one. Any difference is posted as a visible adjustment entry, never a silent overwrite.</p></section>`;
 }
@@ -771,7 +799,7 @@ function vPlans(){
   const T=today();
   return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">SIP schedule</h2><button class="btn s p" data-act="addSip">Add SIP</button></div>
    <div class="card" style="margin-top:10px">${S.sips.length?S.sips.map(s=>{const d=nextOn(s.day);const m=mk(T);const done=sipDone(s,m);return `<div class="row"><div class="g"><div class="t">${h(s.name)} ${s.on?'':'<span class="pill">paused</span>'}</div><div class="sm mut">${R(s.amt)} on day ${s.day} · ${h(acct(s.from)?.name||'')} → ${h(acct(s.to)?.name||'')}</div></div>
-   ${done?'<span class="pill ok">done this month</span>':s.on?`<button class="btn s p" data-act="sipDo" data-id="${h(s.id)}">Mark executed</button>`:''}<button class="btn s" data-act="editSip" data-id="${h(s.id)}">Edit</button></div>`}).join(''):'<p class="mut">No SIPs. A scheduled SIP is only a plan; it reaches your portfolio when you mark it executed.</p>'}</div></section>
+   ${done?'<span class="pill ok">done this month</span>':s.on?`<button class="btn s p" data-act="sipDo" data-id="${h(s.id)}">Mark paid</button>`:''}<button class="btn s" data-act="editSip" data-id="${h(s.id)}">Edit</button></div>`}).join(''):'<p class="mut">No SIPs. A scheduled SIP is only a plan; mark it paid each month and the fund’s invested amount and current value go up by the instalment.</p>'}</div></section>
   <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Subscriptions & recurring bills</h2><button class="btn s p" data-act="addSub">Add</button></div>
    <div class="card" style="margin-top:10px">${S.subs.length?S.subs.map(s=>`<div class="row"><div class="g"><div class="t">${h(s.name)} ${s.on?'':'<span class="pill">cancelled</span>'}</div><div class="sm mut">${R(s.amt)} ${s.cycle==='Y'?'yearly':'monthly'} · next ${h(dName(s.next))} · ${h(acct(s.acct)?.name||'')}</div></div>${s.on?`<button class="btn s p" data-act="subPay" data-id="${h(s.id)}">Record payment</button>`:''}<button class="btn s" data-act="editSub" data-id="${h(s.id)}">Edit</button></div>`).join(''):'<p class="mut">Track Netflix, gym, rent, phone and other repeating costs.</p>'}
    <p class="sm mut">Monthly total: ${R(S.subs.filter(s=>s.on).reduce((x,s)=>x+(s.cycle==='Y'?Math.round(s.amt/12):s.amt),0))}</p></div></section>`;
@@ -873,7 +901,7 @@ function vSecurity(){
    <li>Stored only in this browser, as ciphertext. There is no server and no account.</li>
    <li>Locks after ${S.profile.lockMin} min idle. “Hide ₹” blurs amounts for use in public.</li>
    <li>Only the last 4 digits of cards and accounts are kept. Never enter CVVs, PINs, passwords or full numbers anywhere in this app.</li>
-   <li>No trackers or third-party fonts. The only outside code is the PDF reader, loaded when you read a CAMS statement, pinned to an exact version and integrity-checked.</li>
+   <li>No trackers, third-party fonts or outside code: everything the app runs is in this one file.</li>
    <li>Nothing ever leaves this device on its own: the page is blocked from contacting any server. AI help works by you copying a summary out and pasting the reply in.</li>
    <li>Your vault lives in this browser on this device. Clearing site data or uninstalling the browser deletes it, so keep encrypted backups (last: ${S.lastBackup?h(dName(S.lastBackup)):'never'}).</li></ul>
    <p class="sm bad">There is no passphrase recovery. If you forget it, the data cannot be opened by anyone. Keep an encrypted backup.</p>
@@ -907,15 +935,15 @@ const last4=v=>{v=String(v||'').trim();if(v&&!/^\d{4}$/.test(v))throw new Error(
 let lastFrom=null,lastType='EXPENSE';
 const TYPES=[['EXPENSE','Spend'],['INCOME','Income'],['TRANSFER','Transfer'],['CARD_PAY','Pay card'],['INVEST','Invest'],['REDEEM','Redeem'],['REFUND','Refund'],['WORK','Work claim'],['REIMB','Claim paid'],['EMI','Loan EMI'],['LOAN_IN','Loan taken']];
 const WHAT=[['EXPENSE','Spent','Bought something, paid a bill'],['INCOME','Received money','Salary, interest, refunds from others'],['TRANSFER','Moved my money','Between my accounts, ATM cash'],['CARD_PAY','Paid a card bill','Not spending: already counted'],['INVEST','Invested or sold','SIP, lump sum, redemption'],['WORK','Work claim','Bills, DA, fuel to claim'],['EMI','Loan EMI','Interest + principal split']];
-const groupOfType=t=>t==='REDEEM'?'INVEST':t==='REFUND'?'EXPENSE':t==='LOAN_IN'?'EMI':t;
+const groupOfType=t=>t==='REDEEM'||t==='SIP_PAY'?'INVEST':t==='REFUND'?'EXPENSE':t==='LOAN_IN'?'EMI':t;
 function recentCats(){const n={};S.tx.slice(-120).forEach(t=>{if(t.type!=='EXPENSE'||t.status!=='POSTED')return;const l=t.lines.find(l=>l.a.startsWith('c:'));if(l)n[l.a.slice(2)]=(n[l.a.slice(2)]||0)+1});
   const ids=Object.entries(n).sort((a,b)=>b[1]-a[1]).map(x=>x[0]).filter(cat).slice(0,6);for(const nm of ['Food & dining','Groceries','Transport','Shopping','Fuel','Entertainment']){const c=catBy(nm);if(c&&ids.length<6&&!ids.includes(c.id))ids.push(c.id)}return ids}
 function recentAccts(kinds){const n={};S.tx.slice(-120).forEach(t=>t.lines.forEach(l=>{const a=acct(l.a);if(a&&kinds.includes(a.kind)&&l.cr)n[a.id]=(n[a.id]||0)+1}));return active(kinds).sort((a,b)=>(n[b.id]||0)-(n[a.id]||0))}
 function addTx(type=lastType,pre={}){
   if(!S.accounts.some(a=>!a.sys))return openSheet('Add an account first','<p style="margin:0">Add at least one bank account, cash wallet or card so transactions have somewhere to go.</p><button type="button" class="btn p" data-act="addAcct">Add account</button>',null);
-  if(type==='WORK')return claimForm();if(type==='REIMB')return payoutForm();if(type==='CARD_EMI')return emiForm();
+  if(type==='WORK')return claimForm();if(type==='REIMB')return payoutForm();if(type==='CARD_EMI')return emiForm();if(type==='SIP_PAY')return sipPick();
   lastType=type;const T=today(),Y=addDays(T,-1),pay=['BANK','CASH','CARD'],liq=['BANK','CASH'];S.ui=S.ui||{catAcct:{}};
-  const sub={INVEST:[['INVEST','Invested'],['REDEEM','Sold / redeemed']],EXPENSE:[['EXPENSE','Spent'],['REFUND','Got a refund']],EMI:[['EMI','Paid loan EMI'],['CARD_EMI','Card EMI'],['LOAN_IN','Loan taken']]}[groupOfType(type)];
+  const sub={INVEST:[['INVEST','Lump sum'],['SIP_PAY','SIP instalment'],['REDEEM','Sold / redeemed']],EXPENSE:[['EXPENSE','Spent'],['REFUND','Got a refund']],EMI:[['EMI','Paid loan EMI'],['CARD_EMI','Card EMI'],['LOAN_IN','Loan taken']]}[groupOfType(type)];
   let fields='';
   if(type==='EXPENSE'){
     const rc=recentCats();const cdef=pre.cat||rc[0];const accs=recentAccts(pay);const adef=pre.from||S.ui.catAcct[cdef]||lastFrom||accs[0]?.id;
@@ -968,7 +996,7 @@ function saveTx(type,fd){
    case'LOAN_IN':{const ln=req(fd.loan,'Choose a loan'),to=req(fd.to,'Choose an account');L=[{a:to,dr:a},{a:ln,cr:a}];break}
   }
   const meta=fd.meta&&/^sip:[\w-]+:\d{4}-\d{2}$/.test(fd.meta)?fd.meta:undefined;
-  post({type,date,desc:desc||TXT[type],lines:L,meta});
+  post({type,date,desc:desc||(type==='INVEST'&&!meta?'Lump sum · '+(acct(L[0].a)?.name||''):TXT[type]),lines:L,meta});
   if(fd.sub){const s=S.subs.find(x=>x.id===fd.sub);if(s){s.next=addMonths(s.next,s.cycle==='Y'?12:1);changed()}}
 }
 function txDetail(id){
@@ -999,8 +1027,11 @@ function acctForm(k,a){
      <div class="two"><label>Annual fee (₹)<input name="fee" inputmode="decimal" value="${a?.fee?a.fee/100:''}"></label><label>Reward points<input name="points" inputmode="numeric" value="${h(a?.points||'')}"></label></div>`,
    INVEST:`<div class="two"><label>Class<select name="cls">${opt(Object.entries(ICLASS),a?.cls||'MF')}</select></label><label>Asset type<select name="ac">${opt([['','Auto (from fund name)'],...Object.entries(ACN)],a?.ac||'')}</select></label></div>
      <div class="two"><label>Maturity date (FD/RD)<input type="date" name="maturity" value="${h(a?.maturity||'')}"></label><label>Rate % (FD/RD)<input name="rate" type="number" step="0.01" value="${h(a?.rate||'')}"></label></div>
+     <div class="two"><label>FD/RD start date<input type="date" name="fdStart" value="${h(a?.fdStart||'')}"></label><label>FD/RD interest<select name="fdPay">${opt([['C','Reinvested (cumulative)'],['P','Paid out to my bank (FD)'],['M','I’ll update the value myself']],a?.fdPay||'C')}</select></label></div>
+     <div class="two"><label>RD monthly instalment (₹)<input name="rdAmt" inputmode="decimal" value="${a?.rdAmt?a.rdAmt/100:''}"></label>${a?'':`<label>RD paid from (adds a monthly SIP)<select name="rdFrom"><option value="">Don’t add</option>${aOpts(['BANK'])}</select></label>`}</div>
+     <p class="sm mut" style="margin:0">FD or RD with rate and start date: the current value grows automatically (quarterly compounding; simple interest for FDs of 6 months or less) and stops at maturity. “Invested” is the FD principal, or for an RD the instalments paid so far. Mark each RD instalment paid like a SIP.</p>
      <label class="ck"><input type="checkbox" name="ef" ${a?.ef?'checked':''}> Part of my emergency fund (liquid fund / FD)</label>
-     <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>${a?`<label>Statement ISIN (filled from CAMS; clear it if a statement matched the wrong fund)<input name="isin" maxlength="12" autocomplete="off" value="${h(a.isin||'')}"></label>`:''}`,
+     <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>`,
    LOAN:`<div class="two"><label>Interest rate %<input name="rate" type="number" step="0.01" required value="${h(a?.rate||'')}"></label><label>EMI (₹)<input name="emi" inputmode="decimal" required value="${a?.emi?a.emi/100:''}"></label></div>`,
    OTHER:''};
   const open=isNew?`<div class="two"><label>${kind==='CARD'?'Amount owed today (₹)':kind==='LOAN'?'Principal outstanding (₹)':kind==='INVEST'?'Invested so far — cost (₹)':'Balance today (₹)'}<input name="open" inputmode="decimal" value="0"></label><label>As of<input type="date" name="openDate" value="${today()}"></label></div>${kind==='INVEST'?'<label>Current market value (₹, blank = cost)<input name="mv" inputmode="decimal"></label>':''}${kind==='CARD'?'<label>Of this, billed on your last statement and still unpaid (₹, optional)<input name="billed" inputmode="decimal" placeholder="0"></label><p class="sm mut" style="margin:0">The rest counts as unbilled spending for your next statement.</p>':''}`:'';
@@ -1012,7 +1043,7 @@ function acctForm(k,a){
     if(x.kind==='BANK'||x.kind==='CARD'){x.bank=(fd.bank||'').trim().slice(0,40);x.last4=last4(fd.last4)}
     if(x.kind==='BANK')x.minBal=optAmt(fd.minBal);
     if(x.kind==='CARD'){x.share=fd.share&&acct(fd.share)&&fd.share!==x.id?fd.share:'';if(x.share&&S.accounts.some(c=>c.share===x.id))throw new Error('Other cards already share this card’s limit; link them to one main card instead');x.limit=x.share?optAmt(fd.limit):amt(fd.limit,'Enter the credit limit');x.stmtDay=+fd.stmtDay;x.dueDay=+fd.dueDay;if(!(x.stmtDay>=1&&x.stmtDay<=31&&x.dueDay>=1&&x.dueDay<=31))throw new Error('Days must be 1–31');x.fee=optAmt(fd.fee);x.points=(fd.points||'').replace(/\D/g,'').slice(0,9)}
-    if(x.kind==='INVEST'){if(!isNew){const ii=(fd.isin||'').trim().toUpperCase();if(ii&&!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(ii))throw new Error('ISIN should look like INF209K01YN0, or leave it blank');x.isin=ii}x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.ef=!!fd.ef}
+    if(x.kind==='INVEST'){x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.fdStart=fd.fdStart||'';x.fdPay=fd.fdPay||'C';x.rdAmt=fd.rdAmt?amt(fd.rdAmt,'Check the RD instalment'):'';if(x.cls==='RD'&&x.fdPay==='C'&&x.rate&&!x.rdAmt)throw new Error('Enter the RD monthly instalment, or set interest to “I’ll update the value myself”');if(x.cls==='FD'&&x.fdStart&&x.maturity&&x.maturity<=x.fdStart)throw new Error('Maturity must be after the deposit date');x.ef=!!fd.ef}
     if(x.kind==='LOAN'){x.rate=+fd.rate;if(!(x.rate>=0&&x.rate<60))throw new Error('Check the rate');x.emi=amt(fd.emi,'Enter the EMI')}
     if(!isNew){x.closed=!!fd.closed;if(fd.kind2&&['BANK','CASH','OTHER'].includes(fd.kind2)&&['BANK','CASH','OTHER'].includes(x.kind))x.kind=fd.kind2;
       if(!x.sys&&fd.eopen!=null){const op=openingOf(x);const nv=optAmt(fd.eopen),nd=fd.eopenDate||op.date||today(),nb=x.kind==='CARD'?optAmt(fd.ebilled):0;
@@ -1021,7 +1052,8 @@ function acctForm(k,a){
       audit('edit account',x.name);changed();return}
     const ob=optAmt(fd.open);S.accounts.push(x);
     try{postOpening(x,ob,fd.openDate||today(),x.kind==='CARD'?optAmt(fd.billed):0);
-      if(x.kind==='INVEST'){x.mv=fd.mv?amt(fd.mv,'Check market value'):null;x.mvDate=fd.mv?today():''}}
+      if(x.kind==='INVEST'){x.mv=fd.mv?amt(fd.mv,'Check market value'):null;x.mvDate=fd.mv?today():''}
+      if(x.cls==='RD'&&x.rdAmt&&fd.rdFrom&&acct(fd.rdFrom))S.sips.push({id:uid(),name:'RD · '+x.name,amt:x.rdAmt,day:+((x.fdStart||today()).slice(8)),from:fd.rdFrom,to:x.id,on:true})}
     catch(e){S.accounts.pop();throw e}
     audit('add account',x.name);changed();toast('Account added');
   });
@@ -1127,13 +1159,32 @@ function parseDemat(txt){
   const t=txt.replace(/\s+/g,' ');const re=/(?<![:A-Z0-9])(INF[A-Z0-9]{8}[0-9])(?!\s*\()/g;const hits=[];let m;
   while((m=re.exec(t)))hits.push({i:m.index,end:re.lastIndex,isin:m[1]});
   const out=new Map();
+  const isNum=x=>/^\(?-?[\d,]+\.\d+\)?$/.test(x)||x==='--';const N=x=>x==='--'?null:Number(x.replace(/[(),]/g,''));let prevEnd=0;
   hits.forEach((hh,k)=>{
     const row=t.slice(hh.end,Math.min(k+1<hits.length?hits[k+1].i:t.length,hh.end+400));
-    const tk=row.trim().split(' ');const isNum=x=>/^\(?-?[\d,]+\.\d+\)?$/.test(x)||x==='--';let q0=tk.findIndex(isNum);if(q0<1)return;
+    const tk=row.trim().split(' ');
+    // CDSL/NSDL mutual fund folio layout: Scheme name, ISIN, Folio no, Units, NAV, Amount invested, Valuation, P/L, XIRR
+    if(tk.length>4&&/\d/.test(tk[0])&&!isNum(tk[0])&&/^[A-Za-z0-9\/\-]+$/.test(tk[0])&&isNum(tk[1])){
+      const vs=[];let used=1;for(let j=1;j<tk.length&&vs.length<5;j++){if(isNum(tk[j])||/^\(?-?[\d,]+\)?$/.test(tk[j])){vs.push(N(tk[j]));used=j+1}else break}
+      const [u,nav,x3,x4]=vs;let value=null,cost=null;const near=(a,b)=>a!=null&&b!=null&&Math.abs(a-b)<=Math.max(1,b*0.01);
+      if(u>0&&nav>0){if(near(u*nav,x4)){cost=x3;value=x4}else if(near(u*nav,x3)){value=x3}}
+      else if(u===0&&vs.length>=4){value=x4||0;cost=x3}
+      if(value!=null){
+        let pre=t.slice(Math.max(prevEnd,hh.i-260),hh.i);
+        const cut=[...pre.matchAll(/(?:\(?-?[\d,]+\.\d+\)?%?|XIRR\s*\(%\)|\(%\)|\(₹\)|\(Rs\.?\)|Valuation|Folio No\.?|ISIN|Scheme Name|Units)\s*/gi)].pop();
+        if(cut)pre=pre.slice(cut.index+cut[0].length);
+        let name=pre.replace(/^\s*[A-Z0-9]{2,12}\s*-\s*(?=[A-Za-z])/,'').replace(/\s+/g,' ').trim();
+        prevEnd=hh.end+tk.slice(0,used).join(' ').length+1;
+        if(name.length>=4){const prev=out.get(hh.isin);const v=Math.round(value*100),c=cost!=null?Math.round(cost*100):null;
+          if(prev){prev.value+=v;if(c!=null)prev.cost=(prev.cost||0)+c;if(u!=null)prev.units=(prev.units||0)+u}
+          else out.set(hh.isin,{isin:hh.isin,name:name.slice(0,90),value:v,cost:c,units:u??null,sold:0,src:'CDSL',cls:/\bETF\b|BEES/i.test(name)?'ETF':'MF'})}
+        return}
+    }
+    let q0=tk.findIndex(isNum);if(q0<1)return;prevEnd=hh.end;
     let name=tk.slice(0,q0).join(' ').replace(/\b[A-Z]{2,}\d{3,}\b/g,'').replace(/\b\d{5,}\b/g,'').replace(/\s+/g,' ').trim();if(name.length<4)return;
-    const nums=tk.slice(q0).filter(x=>isNum(x)||/^\(?-?[\d,]+\)?$/.test(x)).slice(0,10);const vals=nums.map(x=>x==='--'?null:Number(x.replace(/[(),]/g,'')));
+    const nums=[];for(const x of tk.slice(q0)){if(isNum(x)||/^\(?-?[\d,]+\)?$/.test(x))nums.push(x);else break;if(nums.length>=10)break}const vals=nums.map(N);
     let units=null,cost=null,value=null;
-    for(let q=0;q+4<vals.length;q++){const a=vals[q],b=vals[q+1],c=vals[q+2];if(a>0&&b>0&&c>0&&Math.abs(a*b-c)<=Math.max(1,c*0.01)){units=a;cost=Math.round(c*100);value=vals[q+4]!=null?Math.round(vals[q+4]*100):null;break}}
+    for(let q=0;q+4<vals.length;q++){const a=vals[q],b=vals[q+1],c=vals[q+2];if(a>0&&b>0&&c>0&&Math.abs(a*b-c)<=Math.max(1,c*0.01)){units=a;if(vals[q+4]!=null){cost=Math.round(c*100);value=Math.round(vals[q+4]*100)}else value=Math.round(c*100);break}}
     if(value==null){const dec=nums.filter(x=>/\.\d{2}\)?$/.test(x));if(!dec.length)return;value=numP(dec[dec.length-1]);units=vals.find(v=>v!=null&&v>0)??null}
     if(!(value>=0))return;const prev=out.get(hh.isin);
     if(prev){prev.value+=value;if(cost!=null)prev.cost=(prev.cost||0)+cost}else out.set(hh.isin,{isin:hh.isin,name:name.slice(0,90),value,cost,units,sold:0,src:'Demat',cls:/\bETF\b|BEES/i.test(name)?'ETF':'MF'});
@@ -1169,13 +1220,9 @@ function checkin(){
    <div class="two"><label>Gross on payslip (₹)<input name="inc_gross" inputmode="decimal"></label><label>TDS on payslip (₹)<input name="inc_tds" inputmode="decimal"></label></div>
    <div class="two"><label>PF deducted — your share (₹)<input name="inc_pf" inputmode="decimal"></label><label>Employer PF (₹, optional)<input name="inc_er" inputmode="decimal"></label></div>
    <div class="two"><label>Payslip month<input type="month" name="inc_m" value="${monthAdd(curM(),-1)}"></label><label>Income type<select name="inc_cat">${cOpts('INC',catBy('Salary')?.id)}</select></label></div>
-   </div><div class="step" data-t="Mutual funds & ETFs"><h3 style="margin-top:6px">2 · Mutual funds, ETFs & investments</h3>
-   <div style="border:1px dashed var(--line);border-radius:14px;padding:12px;display:grid;gap:8px"><span class="sm">Read your CAMS / KFintech statement for mutual funds, and your NSDL / CDSL statement for ETFs held in demat. Add both PDFs at once. They are read on this device; nothing is uploaded.</span>
-    <input type="file" id="camsFile" accept="application/pdf" multiple><input type="password" id="camsPass" placeholder="PDF password (usually your PAN)" autocomplete="off"><div class="acts" style="margin:0"><button type="button" class="btn s" data-act="camsRead">Read statements</button>${demo?'<button type="button" class="btn s" data-act="camsSample">Use sample statements</button>':''}</div><div id="camsOut" class="sm"></div></div>
-   ${inv.length?`<div class="scroll"><table><thead><tr><th>Holding</th><th class="n">Value now</th><th class="n">Cost per statement</th><th class="n">Sold for</th></tr></thead><tbody>${inv.map(a=>`<tr><td>${h(a.name)}<div class="sm mut">app: value ${h(RT(mv(a)))} · cost ${h(RT(bal(a)))}</div></td><td>${inp('v_'+a.id)}</td><td>${inp('c_'+a.id)}</td><td>${inp('s_'+a.id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sm mut">No investment accounts yet. A statement read above can create them.</p>'}
-   <p class="sm mut" style="margin:0">If a fund’s cost drops, units were sold: enter what you received in “Sold for” (filled in from the statement when it shows redemptions) and it is booked as a sale with capital gain.</p>
-   <label>Bank for SIPs you didn’t log, and for sale proceeds<select name="invsrc">${aOpts(['BANK'])}</select></label>
-   <label class="ck"><input type="checkbox" name="firstImp" ${first?'checked':''}> First check-in: treat cost differences as opening balances, not new investments</label>
+   </div><div class="step" data-t="Investment values"><h3 style="margin-top:6px">2 · Current value of investments</h3>
+   <p class="sm mut" style="margin:0">Optional: type today’s value from your fund app for any holding you want to refresh; leave the rest blank. SIPs and lump sums are recorded when you mark them, and FDs and RDs update themselves.</p>
+   ${inv.filter(a=>fdValue(a)==null).length?`<div class="scroll"><table><thead><tr><th>Holding</th><th class="n">Value now (₹)</th></tr></thead><tbody>${inv.filter(a=>fdValue(a)==null).map(a=>`<tr><td>${h(a.name)}<div class="sm mut">app: value ${h(RT(mv(a)))} · invested ${h(RT(bal(a)))}${a.mvDate?' · valued '+h(dName(a.mvDate)):''}</div></td><td>${inp('v_'+a.id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sm mut">No investments that need a manual value.</p>'}
    </div><div class="step" data-t="Bank balances"><h3 style="margin-top:6px">3 · Bank & cash balances</h3>
    ${banks.length?`<table><tbody>${banks.map(a=>`<tr><td>${h(a.name)}<div class="sm mut">app ${h(RT(bal(a)))}</div></td><td>${inp('b_'+a.id,'actual ₹')}</td></tr>`).join('')}</tbody></table>`:'<p class="sm mut">No bank accounts.</p>'}
    <label>Bank differences are<select name="bh"><option value="spend">Spending / income I didn’t log</option><option value="adj">Corrections</option></select></label>
@@ -1194,7 +1241,7 @@ function checkin(){
     for(const x of cd)if(x.v!=null&&x.v>(x.a.limit||0))throw new Error(x.a.name+': available is more than the limit');
     if(inc){const c=cat(fd.inc_cat)?.id||catBy('Salary').id;post({type:'INCOME',date,desc:cat(c).name+' · '+mName(M),lines:[{a:fd.inc_to,dr:inc},{a:'c:'+c,cr:inc}]})}
     {const pf=P(fd.inc_pf),er=P(fd.inc_er);if(gr||td||pf||er){const pm=/^\d{4}-\d{2}$/.test(fd.inc_m||'')?fd.inc_m:M;if(gr&&(pf||0)+(td||0)>gr)throw new Error('PF + TDS cannot exceed gross');S.tds[pm]={gross:gr||0,tds:td||0,pf:pf||0,er:er||0};postPf(pm,date,pf||0,er||0)}}
-    const created=[];
+    mvHold=true;const created=[];
     for(const r of news){const a={id:uid(),name:r.name.slice(0,60),kind:'INVEST',cls:r.cls||'MF',ac:'',isin:r.isin,elss:isElss(r.name),mv:r.value,mvDate:date,ch:{},uh:{}};S.accounts.push(a);created.push(a.name);
       const c=r.cost??r.value;if(r.cost==null)a.costApprox=1;a.ch[M]=c;if(r.units!=null)a.uh[M]=r.units;
       if(c>0)post(first?{type:'OPENING',date,desc:'Opening · '+a.name,lines:[{a:a.id,dr:c},{a:'eq:open',cr:c}]}:{type:'INVEST',date,desc:'New fund per statement · '+a.name,lines:[{a:a.id,dr:c},{a:fd.invsrc,cr:c}]});
@@ -1206,6 +1253,7 @@ function checkin(){
         if(d>0)post(first?{type:'OPENING',date,desc:'Opening · '+a.name,lines:[{a:a.id,dr:d},{a:'eq:open',cr:d}]}:{type:'INVEST',date,desc:'SIPs per statement · '+a.name,lines:[{a:a.id,dr:d},{a:fd.invsrc,cr:d}]});
         if(d<0){if(first)post({type:'ADJUST',date,desc:'Cost per statement · '+a.name,lines:[{a:'eq:adj',dr:-d},{a:a.id,cr:-d}]});else{postSale(a,x.s,-d,fd.invsrc,date,(x.c===0?'Exited · ':'Partial sale · ')+a.name);sales++}}
         if(x.c===0&&(x.v===0||x.v==null)){a.closed=true;a.mv=0}}}
+    mvHold=false;
     for(const x of bk)if(x.v!=null){const diff=x.v-bal(x.a);S.recon.push({a:x.a.id,date,actual:x.v,calc:bal(x.a)});diffPost(x.a,diff,fd.bh,date,'Month-start balance')}
     for(const x of cd)if(x.v!=null){const go=groupOut(x.a),actual=(x.a.limit||0)-x.v,diff=actual-go;S.recon.push({a:x.a.id,date,actual,calc:go,availConf:x.v});diffPost(x.a,diff,fd.kh,date,'Month-start limit')}
     S.checkins[curM()]=today();audit('check-in',mName(curM()));changed();
@@ -1270,6 +1318,11 @@ function sipForm(s,pre={}){
    <label>Into<select name="to">${aOpts(['INVEST'],s?.to||pre.to)}</select></label><label>From<select name="from">${aOpts(['BANK'],s?.from)}</select></label><label class="ck"><input type="checkbox" name="on" ${!s||s.on?'checked':''}> Active</label>${s?`<button type="button" class="btn s d" data-act="delSip" data-id="${h(s.id)}">Delete SIP</button>`:''}`,fd=>{
     const x=s||{id:uid()};x.name=need(fd.name.trim(),'Name it');x.amt=amt(fd.amt);x.day=+fd.day;if(!(x.day>=1&&x.day<=31))throw new Error('Day 1–31');x.to=need(fd.to,'Choose investment');x.from=need(fd.from,'Choose bank');x.on=!!fd.on;if(!s)S.sips.push(x);audit('sip',x.name);changed()});
 }
+function sipPick(){
+  const m=curM(),on=S.sips.filter(s=>s.on);
+  openSheet('Mark a SIP instalment paid',on.length?`<p class="sm mut" style="margin:0">Tap the SIP that went through. You can correct the amount or date before saving; the fund’s invested amount and current value go up by it.</p>`+on.map(s=>{const done=sipDone(s,m);return `<div class="row"><div class="g"><div class="t">${h(s.name)}</div><div class="sm mut">${R(s.amt)} on day ${s.day} · into ${h(acct(s.to)?.name||'')}</div></div>${done?'<span class="pill ok">paid this month</span>':`<button type="button" class="btn s p" data-act="sipDo" data-id="${h(s.id)}">Mark paid</button>`}</div>`}).join('')+'<button type="button" class="btn s" data-act="addSip">Add another SIP</button>'
+   :`<p style="margin:0">No SIPs set up yet. Add each SIP once (amount, date, fund, bank); after that you only tap “Mark paid” each month.</p><button type="button" class="btn p" data-act="addSip">Add SIP</button><p class="sm mut" style="margin:0">One-off purchase instead? Close this and choose Lump sum.</p>`,null);
+}
 function subForm(s){
   openSheet(s?'Edit':'Add subscription / bill',`<label>Name<input name="name" required maxlength="60" value="${h(s?.name||'')}"></label><div class="two"><label>Amount (₹)<input name="amt" inputmode="decimal" required value="${s?s.amt/100:''}"></label><label>Every<select name="cycle">${opt([['M','Month'],['Y','Year']],s?.cycle||'M')}</select></label></div>
    <div class="two"><label>Next date<input type="date" name="next" required value="${h(s?.next||today())}"></label><label>Paid from<select name="acct">${aOpts(['BANK','CASH','CARD'],s?.acct)}</select></label></div><label>Category<select name="cat">${cOpts('EXP',s?.cat||catBy('Subscriptions')?.id)}</select></label><label class="ck"><input type="checkbox" name="on" ${!s||s.on?'checked':''}> Active</label>${s?`<button type="button" class="btn s d" data-act="delSub" data-id="${h(s.id)}">Delete</button>`:''}`,fd=>{
@@ -1324,10 +1377,10 @@ document.addEventListener('click',e=>{
    kindSel:()=>{},
    recon:()=>reconSheet(id),
    payCard:()=>{const a=acct(id),c=cardInfo(a);addTx('CARD_PAY',{to:id,amt:c.remaining||c.out,desc:a.name+' bill'})},
-   mv:()=>{const a=acct(id);openSheet('Market value · '+a.name,`<label>Current value (₹)<input name="mv" inputmode="decimal" required value="${a.mv!=null?a.mv/100:''}"></label><p class="sm mut" style="margin:0">From CAMS / KFintech statement, your MF app or units × NAV. Invested cost (${RT(bal(a))}) is not changed.</p>`,fd=>{const v=toP(fd.mv);if(!(v>=0))throw new Error('Enter value');a.mv=v;a.mvDate=today();audit('market value',a.name+' '+RT(v));changed()})},
+   mv:()=>{const a=acct(id);if(fdValue(a)!=null)return openSheet('Value · '+a.name,`<p style="margin:0">This deposit’s value is worked out from its rate and dates: <b>${R(fdValue(a))}</b> today${a.maturity&&a.cls==='FD'?', '+R(fdValue(a,a.maturity))+' at maturity on '+h(dName(a.maturity)+' '+a.maturity.slice(0,4)):''}.</p><p class="sm mut" style="margin:0">To type your own figure instead, tap Edit and set “FD/RD interest” to “I’ll update the value myself”.</p>`,null);openSheet('Market value · '+a.name,`<label>Current value (₹)<input name="mv" inputmode="decimal" required value="${a.mv!=null?a.mv/100:''}"></label><p class="sm mut" style="margin:0">From your fund app, or units × NAV. Invested cost (${RT(bal(a))}) is not changed.</p>`,fd=>{const v=toP(fd.mv);if(!(v>=0))throw new Error('Enter value');a.mv=v;a.mvDate=today();audit('market value',a.name+' '+RT(v));changed()})},
    addGoal:()=>goalForm(),editGoal:()=>goalForm(S.goals.find(g=>g.id===id)),delGoal:()=>{S.goals=S.goals.filter(g=>g.id!==id);audit('delete goal',id);changed();closeSheet();render()},
    addSip:()=>sipForm(),editSip:()=>sipForm(S.sips.find(s=>s.id===id)),
-   sipDo:()=>{const s=S.sips.find(x=>x.id===id);const m=curM();const sch=onDay(+m.slice(0,4),+m.slice(5)-1,s.day);addTx('INVEST',{to:s.to,from:s.from,amt:s.amt,desc:'SIP · '+s.name,date:sch>today()?today():sch,meta:'sip:'+s.id+':'+m,title:'SIP executed'})},
+   sipDo:()=>{const s=S.sips.find(x=>x.id===id);const m=curM();const sch=onDay(+m.slice(0,4),+m.slice(5)-1,s.day);addTx('INVEST',{to:s.to,from:s.from,amt:s.amt,desc:'SIP · '+s.name,date:sch>today()?today():sch,meta:'sip:'+s.id+':'+m,title:'SIP paid'})},
    addSub:()=>subForm(),editSub:()=>subForm(S.subs.find(s=>s.id===id)),
    subPay:()=>{const s=S.subs.find(x=>x.id===id);addTx('EXPENSE',{from:s.acct,cat:s.cat,amt:s.amt,desc:s.name,date:s.next<=today()?s.next:today(),sub:s.id})},
    addIns:()=>insForm(),editIns:()=>insForm(S.ins.find(i=>i.id===id)),
