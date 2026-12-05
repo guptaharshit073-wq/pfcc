@@ -1490,7 +1490,7 @@ function accountsFor(id){return S.accounts.filter(a=>!a.closed&&(id==='ret'?a.ki
 const accGoalVal=(a,id)=>id==='ef'?efPart(a):Math.max(0,mv(a));
 function goalSips(id){const ids=new Set(accountsFor(id).filter(a=>a.kind==='INVEST').map(a=>a.id));return S.sips.filter(s=>s.on&&ids.has(s.to)).reduce((x,s)=>x+s.amt,0)}
 /* data migration: old goal links (goal.accts, account.ef) become account.goal; with a plan, Wealth goals join the plan's goal list */
-function goalMigrate(o){
+function goalMigrate(o){o.done=o.done||[];
   for(const a of o.accounts){if(a.goal==null)a.goal=a.ef?'ef':'';}
   if(o.plan&&!o.plan.goalSync){for(const x of o.plan.assets||[]){if(!String(x.id).startsWith('acc-'))continue;const a=o.accounts.find(y=>y.id===String(x.id).slice(4));if(!a||a.goal)continue;a.goal=x.purpose==='emergency'?'ef':o.plan.goals.some(g=>g.id===x.purpose)?x.purpose:'';a.ef=a.goal==='ef'}o.plan.goalSync=true}
   for(const g of o.goals||[])for(const id of g.accts||[]){const a=o.accounts.find(x=>x.id===id);if(a&&!a.goal)a.goal=g.id}
@@ -1540,16 +1540,40 @@ function goalsSection(){
      <div class="gk"><div>Required, today’s ₹<b>${R(g.today)}</b></div><div>Required, inflation-adjusted${g.cat==='emergency'?'':' (on the date)'}<b>${R(g.future)}</b></div>
       <div>Monthly required<b>${R(g.req)}</b></div>${g.sug!=null?`<div>Monthly suggested<b>${R(g.sug)}</b></div>`:''}<div>SIPs running now<b>${R(g.sip)}</b></div></div>
      <div class="sm mut" style="margin-top:6px">${g.id==='ret'?'Counts every investment not earmarked for another goal.':acc.length?'Linked: '+acc.map(a=>h(a.name)+(g.id==='ef'&&a.efAmt&&a.kind!=='INVEST'?' ('+R(efPart(a))+')':'')).join(', '):'Nothing linked yet.'}</div>
-     <div class="acts" style="margin-top:6px">${g.id==='ret'?'':`<button class="btn s" data-act="goalLink" data-id="${h(g.id)}">Link accounts</button>`}<button class="btn s" ${g.edit}>Edit</button></div></div>`};
+     <div class="acts" style="margin-top:6px">${g.id==='ret'?'':`<button class="btn s" data-act="goalLink" data-id="${h(g.id)}">Link accounts</button>`}<button class="btn s" ${g.edit}>Edit</button>${g.id==='ret'||g.id==='ef'?'':`<button class="btn s p" data-act="goalDone" data-id="${h(g.id)}">Mark achieved</button>`}</div></div>`};
   return `<div class="card" style="margin-top:10px"><div class="stat"><div>Needed, today’s ₹<b>${R(tT)}</b></div><div>Needed, inflation-adjusted<b>${R(tF)}</b></div><div>Saved<b>${R(tC)}</b></div><div>Overall<b>${pct(tC,tF).toFixed(0)}%</b></div></div></div>
    ${false?`<div><p> ${manual.map(a=>h(a.name)+' '+RL(+a.value)).join(', ')}. If that’s the same money as your linked accounts, it’s counted twice.</p><div class="acts" style="margin-top:6px"><button class="btn s" data-act="goalDropManual">Remove hand-typed amounts</button></div></div>`:''}
-   ${rows.map(card).join('')}
+   ${rows.map(card).join('')}${doneSection()}
    <p class="sm mut">Inflation-adjusted = what the goal will cost on its date. For a house or car bought with a loan, it’s the part paid from savings. Monthly required = the level amount from now to the date that fully funds it${S.plan?'; suggested = what fits your budget after higher-priority goals (Financial plan)':'. Set up More → Financial plan to get suggested amounts that fit your budget'}.</p>`}
 function goalLinkSheet(id){const list=S.accounts.filter(a=>!a.closed&&['INVEST','BANK','CASH'].includes(a.kind));
   openSheet('Link to '+goalName(id),`<p class="sm mut" style="margin:0">Each account counts towards one goal. Ticking one already linked elsewhere moves it here.${id==='ef'?' To keep only part of a bank account as emergency fund, set the amount in that account’s Edit form.':' A bank account linked to a goal counts with its whole balance.'}</p>
    ${list.map(a=>{const t=accGoal(a);return `<label class="ck"><input type="checkbox" name="l_${h(a.id)}" ${t===id?'checked':''}> ${h(a.name)} <span class="sm mut">${R(Math.max(0,mv(a)))}${t&&t!==id?' · now: '+h(goalName(t)):''}</span></label>`}).join('')||'<span class="sm mut">Add accounts first.</span>'}`,fd=>{
     for(const a of list){const on=!!fd['l_'+a.id],was=accGoal(a)===id;if(on&&!was){a.goal=id;a.efAmt=0}else if(!on&&was){a.goal='';a.efAmt=0}a.ef=accGoal(a)==='ef'}
     audit('link goal',goalName(id));changed()})}
+
+/* ---------- marking a goal achieved ---------- */
+function goalDoneSheet(id){
+  const gname=goalName(id);const accs=accountsFor(id);const ids=new Set(accs.map(a=>a.id));const sips=S.sips.filter(s=>s.on&&ids.has(s.to));
+  const others=goalList().filter(g=>g.id!==id);const dest=[['','Retirement / FI'],['ef','Emergency fund'],...others.map(g=>[g.id,g.name])];
+  const invOther=active(['INVEST']).filter(a=>!ids.has(a.id));
+  openSheet('Mark achieved: '+gname,`<div class="two"><label>Achieved on<input type="date" name="date" required value="${today()}"></label><label>Actual cost (₹, optional)<input name="cost" inputmode="decimal"></label></div>
+   <label class="ck"><input type="checkbox" name="loan" data-act="doneLoanCh"> I took a loan for it</label>
+   <div class="doneLoan" hidden><div class="two"><label>Loan amount (₹)<input name="lamt" inputmode="decimal"></label><label>Rate %<input name="lrate" type="number" step="0.01"></label></div><label>EMI (₹)<input name="lemi" inputmode="decimal"></label><p class="sm mut" style="margin:0">Adds a loan account so the EMI and outstanding amount are tracked${S.plan?', and adds it to your Financial plan':''}.</p></div>
+   ${accs.length?`<fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px"><legend class="sm mut">Accounts linked to this goal: what should they count towards now?</legend>${accs.map(a=>`<label>${h(a.name)} <span class="sm mut">${R(Math.max(0,mv(a)))} now</span><select name="mv_${h(a.id)}">${opt(dest,'')}</select></label>`).join('')}</fieldset>`:''}
+   ${sips.length?`<fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px"><legend class="sm mut">SIPs that were feeding this goal</legend>${sips.map(s=>`<label>${h(s.name)} · ${R(s.amt)} a month<select name="sp_${h(s.id)}">${opt([['keep','Keep as it is'],['off','Pause it'],...invOther.map(a=>['to:'+a.id,'Send it to '+a.name+' ('+goalName(accGoal(a))+')'])],'keep')}</select></label>`).join('')}<p class="sm mut" style="margin:0">This changes the app’s records. Change the actual SIP mandate with your bank or fund house too.</p></fieldset>`:''}
+   <p class="sm mut" style="margin:0">Record the purchase itself as usual (redeem the fund into your bank, then the expense). The goal moves to “Achieved” in Wealth and stops taking money; anything freed flows to your other goals and then retirement.</p>`,fd=>{
+    const date=need(fd.date,'Pick the date');if(date>today())throw new Error('The date can’t be in the future');const cost=optAmt(fd.cost);let loanAcct=null,lamt=0;
+    if(fd.loan){lamt=amt(fd.lamt,'Enter the loan amount');const rate=+fd.lrate;if(!(rate>=0&&rate<60))throw new Error('Check the loan rate');const emi=amt(fd.lemi,'Enter the EMI');
+      const a={id:uid(),kind:'LOAN',name:gname+' loan',rate,emi};S.accounts.push(a);postOpening(a,lamt,date,0);loanAcct=a.id;
+      if(S.plan)(S.plan.loans=S.plan.loans||[]).push({id:'acc-'+a.id,name:a.name,balance:Math.round(lamt/100),rate,emi:Math.round(emi/100)})}
+    for(const a of accs){const t=fd['mv_'+a.id]||'';a.goal=t;a.efAmt=0;a.ef=t==='ef'}
+    for(const s of sips){const v=fd['sp_'+s.id]||'keep';if(v==='off')s.on=false;else if(v.startsWith('to:')&&acct(v.slice(3)))s.to=v.slice(3)}
+    const pg=S.plan?S.plan.goals.find(g=>g.id===id):S.goals.find(g=>g.id===id);
+    (S.done=S.done||[]).push({id,name:gname,date,cost,loan:lamt,loanAcct,planned:pg?(S.plan?Math.round((pg.cost||0)*100):pg.target):0,accts:accs.map(a=>a.name)});
+    if(S.plan){S.plan.goals=S.plan.goals.filter(g=>g.id!==id);for(const x of S.plan.assets)if(x.purpose===id)x.purpose='retirement';plMemo.k=null}else S.goals=S.goals.filter(g=>g.id!==id);
+    audit('goal achieved',gname);changed();toast(gname+' marked achieved')},'Mark achieved')}
+function doneSection(){const d=S.done||[];if(!d.length)return '';
+  return `<div class="card" style="margin-top:10px"><h3 style="margin:0">Achieved</h3>${[...d].sort((a,b)=>a.date<b.date?1:-1).map(x=>`<div class="row"><div class="g"><div class="t"><b>${h(x.name)}</b> <span class="pill ok">done</span></div><div class="sm mut">${h(dName(x.date)+' '+x.date.slice(0,4))}${x.cost?' · cost '+R(x.cost):''}${x.planned&&x.cost?' (planned '+R(x.planned)+' in today’s ₹)':''}${x.loan?' · loan '+R(x.loan):''}</div></div><button class="btn s" data-act="doneUndo" data-id="${h(x.id)}">Remove</button></div>`).join('')}</div>`}
 
 /* ---------- sheets & forms ---------- */
 let sheetSubmit=null,lastFocus=null;
@@ -2065,7 +2089,7 @@ document.addEventListener('click',e=>{
    camsSample:()=>{camsRows=parseStatements(SAMPLE_STMT());mapRows();renderCams()},
    plSlApply:()=>{if(!S.plan)return;const v=plSlideVals();S.plan=plSlideApply(S.plan,v);plSl=false;plMemo.k=null;changed();render();toast('Plan updated')},plSlReset:()=>{plSl=false;render()},plBase:()=>{plBaseline(S.plan);plMemo.k=null;changed();render();toast('Tracking from today')},
    plTab:()=>{plTab=id;plOpen=null;render()},plRow:()=>{plOpen=plOpen===id?null:id;render()},plEdit:()=>plEdit(b.dataset.k,id||null),
-   goalLink:()=>goalLinkSheet(id),goalSelCh:()=>{},goalDropManual:()=>confirmSheet('Remove the hand-typed amounts from your plan? Your linked accounts stay as they are.',()=>{S.plan.assets=S.plan.assets.filter(a=>String(a.id).startsWith('acc-'));plMemo.k=null;changed()},'Remove'),
+   goalLink:()=>goalLinkSheet(id),goalDone:()=>goalDoneSheet(id),doneLoanCh:()=>{},doneUndo:()=>confirmSheet('Remove this from the Achieved list? It won’t come back as a goal, and any loan account stays.',()=>{S.done=(S.done||[]).filter(x=>x.id!==id);changed()},'Remove'),goalSelCh:()=>{},goalDropManual:()=>confirmSheet('Remove the hand-typed amounts from your plan? Your linked accounts stay as they are.',()=>{S.plan.assets=S.plan.assets.filter(a=>String(a.id).startsWith('acc-'));plMemo.k=null;changed()},'Remove'),
    plAddGoal:()=>openSheet('Add a goal',`<p class="sm mut" style="margin:0">Pick a type; the form adapts (car and house add loan and purchase costs).</p><div class="menu">${Object.entries(PL_CAT).map(([k,n])=>`<button type="button" data-act="plNewGoal" data-id="${k}"><b>${h(n)}</b></button>`).join('')}</div>`,null),
    plNewGoal:()=>plEdit('goal',null,id),
    plDel:()=>{const k=b.dataset.k,list={income:'incomes',expense:'expenses',event:'events',asset:'assets',loan:'loans',goal:'goals'}[k];confirmSheet('Delete this '+k+' from the plan?',()=>{S.plan[list]=S.plan[list].filter(x=>x.id!==id);if(k==='goal'){for(const a of S.plan.assets)if(a.purpose===id)a.purpose='wealth';for(const a of S.accounts)if(a.goal===id)a.goal=''}plMemo.k=null;changed()},'Delete')},
@@ -2080,6 +2104,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.plsl!=null){plSlide();return}if(e.target.name==='amt'&&$('#balPrev'))balPreview();if(e.target.id==='q'){q=e.target.value;const pos=e.target.selectionStart;render();const n=$('#q');n.focus();n.setSelectionRange(pos,pos)}});
 document.addEventListener('change',e=>{if(e.target.closest&&e.target.closest('#sf')&&!String(e.target.name||'').startsWith('inOpen_'))setTimeout(refreshInOpen,0);
   if(e.target.dataset.act==='insType'){insToggle();return}
+  if(e.target.dataset.act==='doneLoanCh'){const l=$('#sf .doneLoan');if(l)l.hidden=!e.target.checked;return}
   if(e.target.dataset.act==='goalSelCh'){const l=$('#sf .efamt');if(l)l.hidden=e.target.value!=='ef-amt';return}
   if(e.target.id==='actAcc'){actAcc=e.target.value;render();return}
   if(e.target.id==='accMore'&&e.target.value){$('#sf [name=from]').value=e.target.value;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'));balPreview()}
