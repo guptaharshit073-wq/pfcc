@@ -525,7 +525,7 @@ setInterval(()=>{if(KEY&&!demo&&Date.now()-lastAct>(S?.profile.lockMin||5)*60000
 async function lock(){if(dirty)await flush().catch(()=>{});KEY=null;S=null;ver++;closeSheet();showLock()}
 
 /* ---------- UI shell ---------- */
-let view='home',sub=null,actM=curM(),q='',showCorr=false;
+let upAll=false,view='home',sub=null,actM=curM(),q='',showCorr=false;
 const views=['home','activity','cards','wealth','more'];
 const subs=['fiplan','accounts','plans','reimb','insurance','loans','tax','score','profile','security','cats'];
 function go(v,s){view=v;sub=s||null;const hsh=s||v;if(location.hash!=='#'+hsh)history.replaceState(null,'','#'+hsh);render();scrollTo(0,0)}
@@ -610,7 +610,7 @@ function vHome(){
    <div class="card"><h3>What to do next</h3>${ins.slice(0,6).map(x=>`<div class="ins"><span class="dot ${x[0]>=2?'hi':x[0]===0?'ok':''}"></span><div><b>${h(x[1])}</b><div class="sm mut">${h(x[2])}</div></div></div>`).join('')||'<p class="mut">All clear.</p>'}</div>
   </div></section>
   <section class="sec"><div class="grid">
-   <div class="card"><h3>Coming up · 3 weeks</h3>${up.length?up.slice(0,8).map(u=>`<div class="row"><span class="pill ${u[0]<today()?'hot':''}">${h(dName(u[0]))}</span><span class="g t">${h(u[1])}</span>${u[2]?R(u[2]):''}</div>`).join(''):'<p class="mut">Nothing due.</p>'}</div>
+   <div class="card"><h3>Coming up · 3 weeks</h3>${up.length?up.slice(0,upAll?999:10).map(u=>`<div class="row"><span class="pill ${u[0]<today()?'hot':''}">${h(dName(u[0]))}</span><span class="g t">${h(u[1])}</span>${u[2]?R(u[2]):''}</div>`).join(''):'<p class="mut">Nothing due.</p>'}${up.length>10&&!upAll?`<button class="back" data-act="upAll">Show all ${up.length}</button>`:''}</div>
    <div class="card"><h3>Where this month went</h3>${ord.length?ord.map(([id,v])=>`<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${h(cat(id)?.name)}</span>${R(v)}</div><div class="bar"><i style="width:${(v/tot*100).toFixed(0)}%"></i></div></div>`).join(''):'<p class="mut">No spending yet this month.</p>'}</div>
   </div></section>
   <section class="sec"><div class="card"><h3>Net worth over time</h3><div class="fig"><svg data-fig="nw" role="img" aria-label="Net worth by month"></svg></div></div></section>
@@ -1392,7 +1392,7 @@ function addTx(type=lastType,pre={}){
     const rc=recentCats();const cdef=pre.cat||rc[0];const accs=recentAccts(pay);const adef=pre.from||S.ui.catAcct[cdef]||lastFrom||accs[0]?.id;
     fields=`<div class="lbl">Category</div><div class="crow" id="catRow">${rc.map(id=>`<button type="button" class="chip" data-act="pickCat" data-id="${h(id)}" aria-pressed="${id===cdef}">${h(cat(id).name)}</button>`).join('')}<select id="catMore" aria-label="More categories" style="min-height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);padding:0 12px"><option value="">More…</option>${cOpts('EXP',rc.includes(cdef)?'':cdef)}</select></div>
      <input type="hidden" name="cat" value="${h(cdef||'')}">
-     <div class="lbl">Paid from</div><div class="crow" id="accRow">${accs.slice(0,6).map(a=>`<button type="button" class="chip" data-act="pickAcc" data-id="${h(a.id)}" aria-pressed="${a.id===adef}">${h(a.name)}</button>`).join('')}</div>
+     <div class="lbl">Paid from</div><div class="crow" id="accRow">${accs.slice(0,6).map(a=>`<button type="button" class="chip" data-act="pickAcc" data-id="${h(a.id)}" aria-pressed="${a.id===adef}">${h(a.name)}</button>`).join('')}${accs.length>6?`<select id="accMore" aria-label="More accounts" style="min-height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);padding:0 12px"><option value="">More…</option>${[['BANK','Bank accounts'],['CARD','Credit cards'],['CASH','Cash']].map(([k,n])=>{const g=accs.slice(6).filter(a=>a.kind===k);return g.length?`<optgroup label="${n}">${g.map(a=>`<option value="${h(a.id)}" ${a.id===adef?'selected':''}>${h(a.name)}${a.last4?' ••'+h(a.last4):''}</option>`).join('')}</optgroup>`:''}).join('')}</select>`:''}</div>
      <input type="hidden" name="from" value="${h(adef||'')}"><div class="sm mut" id="balPrev"></div>`;
   }else{
     const f={
@@ -1807,7 +1807,8 @@ document.addEventListener('click',e=>{
    corr:()=>{showCorr=b.checked;render()},
    txType:()=>{const keep=Object.fromEntries(new FormData($('#sf')));addTx(b.dataset.t,{amt:toP(keep.amt)>0?toP(keep.amt):0,date:keep.date,desc:keep.desc})},
    pickCat:()=>{$('#sf [name=cat]').value=id;document.querySelectorAll('#catRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));$('#catMore').value='';const pa=S.ui?.catAcct?.[id];if(pa&&acct(pa)){$('#sf [name=from]').value=pa;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c.dataset.id===pa))}balPreview()},
-   pickAcc:()=>{$('#sf [name=from]').value=id;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));balPreview()},
+   upAll:()=>{upAll=true;render()},
+   pickAcc:()=>{$('#sf [name=from]').value=id;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed',c===b));if($('#accMore'))$('#accMore').value='';balPreview()},
    addEmi:()=>emiForm(),emiMode:()=>emiForm(null,b.dataset.t),editEmi:()=>emiForm(S.cardEmis.find(x=>x.id===id)),foreEmi:()=>emiForeclose(id),
    delEmi:()=>confirmSheet('Delete this EMI? Interest entries it added are reversed; the purchase itself stays in your spending.',()=>{const e=S.cardEmis.find(x=>x.id===id);for(const t of S.tx)if(t.status==='POSTED'&&(t.meta||'').startsWith('emi:'+id+':'))reverse(t.id);e.status='DELETED';audit('card EMI deleted',e.desc);changed()},'Delete'),
    wizNext:()=>wizGo(wizI+1),wizBack:()=>wizGo(wizI-1),
@@ -1884,6 +1885,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.plsl!=null){plSlide();return}if(e.target.name==='amt'&&$('#balPrev'))balPreview();if(e.target.id==='q'){q=e.target.value;const pos=e.target.selectionStart;render();const n=$('#q');n.focus();n.setSelectionRange(pos,pos)}});
 document.addEventListener('change',e=>{
+  if(e.target.id==='accMore'&&e.target.value){$('#sf [name=from]').value=e.target.value;document.querySelectorAll('#accRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'));balPreview()}
   if(e.target.id==='catMore'&&e.target.value){$('#sf [name=cat]').value=e.target.value;document.querySelectorAll('#catRow .chip').forEach(c=>c.setAttribute('aria-pressed','false'))}
   if(e.target.dataset.act==='kindSel'){acctForm(e.target.value)}
   if(e.target.dataset.cams!=null&&e.target.tagName==='SELECT'){camsRows[+e.target.dataset.cams].map=e.target.value;renderCams()}
