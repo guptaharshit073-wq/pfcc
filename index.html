@@ -668,20 +668,25 @@ function vReimb(){
    <div class="acts"><button class="btn s p" data-act="claim">New claim</button>${ct.n?'<button class="btn s" data-act="payout">Record payout</button>':''}</div>
    <p class="sm mut">Travel and hotel on actuals sit in “Reimbursements due” (an asset), not spending. DA (${RT(p.daRate)}/day) and fuel allowance (${RT(p.kmRate)}/km) become income only when paid. Claims dated on or before the 20th are expected on the 25th; later ones on the next 25th.</p></div>
    <div class="card" style="margin-top:10px">${cl.length?cl.map(c=>{const due=claimDue(c);const tot=c.actual+c.da+c.fuel;const st=c.status==='PAID'?`<span class="pill ok">paid ${h(dName(c.paidDate))}</span>`:c.status==='CANCELLED'?'<span class="pill">cancelled</span>':`<span class="pill ${due<today()?'hot':''}">${due<today()?'overdue':'due '+h(dName(due))}</span>`;
-     return `<div class="row"><span class="pill">${h(dName(c.date))}</span><div class="g"><div class="t">${h(c.title)}</div><div class="sm mut">${[c.actual?'Actuals '+RT(c.actual):'',c.days?'DA '+c.days+' d · '+RT(c.da):'',c.km?'Fuel '+c.km+' km · '+RT(c.fuel):''].filter(Boolean).join(' · ')}</div></div>${R(tot)}${st}${c.status==='PENDING'?`<button class="btn s" data-act="claimCancel" data-id="${h(c.id)}">Cancel</button>`:''}</div>`}).join(''):'<p class="mut">No claims yet.</p>'}</div></section>`;
+     return `<div class="row"><span class="pill">${h(dName(c.date))}</span><div class="g"><div class="t">${h(c.title)}</div><div class="sm mut">${[c.actual?'Actuals '+RT(c.actual):'',c.days?'DA '+c.days+' d · '+RT(c.da):'',c.km?'Fuel '+c.km+' km · '+RT(c.fuel):''].filter(Boolean).join(' · ')}</div></div>${R(tot)}${st}${c.status==='PENDING'?`<button class="btn s" data-act="claimEdit" data-id="${h(c.id)}">Edit</button><button class="btn s" data-act="claimCancel" data-id="${h(c.id)}">Cancel</button>`:''}${c.status==='PAID'&&c.paidTx?`<button class="btn s" data-act="payoutUndo" data-id="${h(c.paidTx)}">Undo payout</button>`:''}</div>`}).join(''):'<p class="mut">No claims yet.</p>'}</div></section>`;
 }
-function claimForm(){
-  const p=S.profile;openSheet('New work claim',`<label>Trip or purpose<input name="title" required maxlength="80" placeholder="e.g. Pune client visit"></label>
-   <div class="two"><label>Claim date<input type="date" name="date" value="${today()}"></label><label>Days on tour (DA ${h(RT(p.daRate))}/day)<input name="days" type="number" min="0" step="0.5" value="0"></label></div>
-   <div class="two"><label>Travel & hotel on actuals (₹)<input name="actual" inputmode="decimal" placeholder="0"></label><label>Actuals paid from<select name="from">${aOpts(['BANK','CASH','CARD'],lastFrom)}</select></label></div>
-   <label>Kilometres for fuel allowance (${h(RT(p.kmRate))}/km)<input name="km" type="number" min="0" step="1" value="0"></label>
+function claimForm(c0){
+  const p=S.profile;const ofrom=c0?.txId?S.tx.find(t=>t.id===c0.txId)?.lines.find(l=>l.cr)?.a:null;
+  openSheet(c0?'Edit claim':'New work claim',`<label>Trip or purpose<input name="title" required maxlength="80" placeholder="e.g. Pune client visit" value="${h(c0?.title||'')}"></label>
+   <div class="two"><label>Claim date<input type="date" name="date" value="${h(c0?.date||today())}"></label><label>Days on tour (DA ${h(RT(p.daRate))}/day)<input name="days" type="number" min="0" step="0.5" value="${c0?c0.days:0}"></label></div>
+   <div class="two"><label>Travel & hotel on actuals (₹)<input name="actual" inputmode="decimal" placeholder="0" value="${c0?.actual?c0.actual/100:''}"></label><label>Actuals paid from<select name="from">${aOpts(['BANK','CASH','CARD'],ofrom||lastFrom)}</select></label></div>
+   <label>Kilometres for fuel allowance (${h(RT(p.kmRate))}/km)<input name="km" type="number" min="0" step="1" value="${c0?c0.km:0}"></label>
    <p class="sm mut" style="margin:0">Log the fuel you actually buy as normal spending; the per-km allowance comes back as income when paid.</p>`,fd=>{
     const actual=optAmt(fd.actual),days=+fd.days||0,km=+fd.km||0;if(days<0||km<0||days>60||km>20000)throw new Error('Check days and km');
     const da=Math.round(days*p.daRate),fuel=Math.round(km*p.kmRate);if(actual+da+fuel<=0)throw new Error('Enter actuals, days or km');
+    if(c0){const tt=need(fd.title.trim(),'Describe the trip').slice(0,80),dd=need(fd.date,'Pick a date');const otx=c0.txId&&S.tx.find(t=>t.id===c0.txId&&t.status==='POSTED');
+      const sameMoney=(otx?otx.lines.find(l=>l.cr)?.a:null)===(actual>0?fd.from:null)&&c0.actual===actual&&c0.date===dd;
+      if(!sameMoney){if(otx)reverse(otx.id);c0.txId=null;if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');const e=post({type:'WORK',date:dd,desc:'Claim · '+tt,lines:[{a:'recv',dr:actual},{a:fr,cr:actual}],claim:1,meta:'claim:'+c0.id});c0.txId=e.id}}
+      Object.assign(c0,{title:tt,date:dd,actual,days,km,da,fuel,status:'PENDING'});audit('claim edited',tt);changed();toast('Claim updated');return}
     const c={id:uid(),title:need(fd.title.trim(),'Describe the trip').slice(0,80),date:need(fd.date,'Pick a date'),actual,days,km,da,fuel,status:'PENDING'};
     if(actual>0){const fr=need(acct(fd.from)&&fd.from,'Choose the account that paid');lastFrom=fr;const e=post({type:'WORK',date:c.date,desc:'Claim · '+c.title,lines:[{a:'recv',dr:actual},{a:fr,cr:actual}],claim:1,meta:'claim:'+c.id});c.txId=e.id}
     S.claims.push(c);audit('claim',c.title+' '+RT(actual+da+fuel));changed();toast('Claim added · expected '+dName(claimDue(c)));
-  },'Add claim');
+  },c0?'Save claim':'Add claim');
 }
 function payoutForm(){
   const pc=pendingClaims();if(!pc.length)return toast('No pending claims');const ct=claimTotals();
@@ -713,7 +718,7 @@ function vTax(){
    <div class="card" style="margin-top:10px"><div class="stat"><div>Annual gross${p.salary?'':' (from payslips)'}<b>${R(gross)}</b></div><div>Estimated tax incl. cess<b>${R(t.tax)}</b></div><div>TDS deducted so far<b>${R(td.tds)}</b></div><div>Payslips logged<b>${td.n} / 12</b></div>
    <div>TDS if the pace holds<b>${R(proj)}</b></div><div>${gap>0?'Likely to pay at filing':'Likely refund'}<b class="${gap>0?'bad':'good'}">${td.n?R(Math.abs(gap)):'—'}</b></div></div>
    <div class="acts"><button class="btn s p" data-act="payslip">Add payslip TDS</button><button class="btn s" data-act="go" data-to="profile">Edit salary</button></div>
-   ${rows.length?`<table style="margin-top:8px"><thead><tr><th>Month</th><th class="n">Gross</th><th class="n">TDS</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${h(mName(k))}</td><td class="n">${R(v.gross)}</td><td class="n">${R(v.tds)}</td></tr>`).join('')}</tbody></table>`:''}
+   ${rows.length?`<table style="margin-top:8px"><thead><tr><th>Month</th><th class="n">Gross</th><th class="n">TDS</th><th></th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${h(mName(k))}</td><td class="n">${R(v.gross)}</td><td class="n">${R(v.tds)}</td><td class="n"><button class="btn s" data-act="payslipEdit" data-id="${h(k)}">Edit</button> <button class="btn s" data-act="delPayslip" data-id="${h(k)}" aria-label="Delete">✕</button></td></tr>`).join('')}</tbody></table>`:''}
    <p class="sm mut">Slabs for FY 2026-27 (Budget 2026 left them unchanged): nil to ₹4L, 5% to ₹8L, 10% to ₹12L, 15% to ₹16L, 20% to ₹20L, 25% to ₹24L, 30% above, after the ₹75,000 standard deduction${p.empNps?' and employer NPS':''}. Taxable income up to ₹12L is tax-free via the 87A rebate, with marginal relief just above. Surcharge (above ₹50L) not included. An estimate; Form 16 and your CA are final.</p></div>
    <div class="card" style="margin-top:10px"><h3>Capital gains · FY ${fy}-${String(fy+1).slice(2)}</h3>${(()=>{const cg=S.tx.filter(x=>x.type==='REDEEM'&&x.status==='POSTED'&&fyOf(mk(x.date))===fy);
      const gv=x=>{const g=x.lines.find(l=>l.a.startsWith('c:')&&cat(l.a.slice(2))?.name==='Capital gains');return g?g.cr-g.dr:0};const B=(b,t)=>cg.filter(x=>(x.gbucket||'Equity')===b&&(x.gterm||'ST')===t).reduce((q,x)=>q+gv(x),0);
@@ -722,13 +727,13 @@ function vTax(){
      ${cg.length?cg.map(x=>`<div class="row"><span class="pill">${h(dName(x.date))}</span><div class="g"><div class="t">${h(x.desc)}</div><div class="sm mut">${h(x.gbucket||'Equity')} · ${x.gterm==='LT'?'long-term':'short-term'}</div></div>${R(gv(x))}</div>`).join(''):'<p class="mut">No sales this year.</p>'}`})()}
    <p class="sm mut">Equity and equity-oriented hybrid funds: over 12 months 12.5% on gains above ₹1.25L a year; under 12 months 20%. Debt funds bought after April 2023 are taxed at your slab rate. Gold ETFs: long-term after 12 months, gold funds after 24, at 12.5%. Holding period is measured from your first purchase, an approximation of first-in-first-out.</p></div></section>`;
 }
-function payslipForm(m0){
-  openSheet('Payslip',`<label>Month<input type="month" name="m" value="${h(m0||curM())}" required></label><div class="two"><label>Gross salary (₹)<input name="gross" inputmode="decimal" required></label><label>TDS deducted (₹)<input name="tds" inputmode="decimal" required></label></div><p class="sm mut" style="margin:0">Only for tax tracking. The amount credited to your bank is recorded as income separately.</p>`,fd=>{
+function payslipForm(m0){const ex=m0&&S.tds[m0];
+  openSheet('Payslip',`<label>Month<input type="month" name="m" value="${h(m0||curM())}" required></label><div class="two"><label>Gross salary (₹)<input name="gross" inputmode="decimal" required value="${ex?ex.gross/100:''}"></label><label>TDS deducted (₹)<input name="tds" inputmode="decimal" required value="${ex?ex.tds/100:''}"></label></div><p class="sm mut" style="margin:0">Only for tax tracking. The amount credited to your bank is recorded as income separately.</p>`,fd=>{
     if(!/^\d{4}-\d{2}$/.test(fd.m||''))throw new Error('Pick a month');const g=amt(fd.gross,'Enter gross'),t=optAmt(fd.tds);if(t>g)throw new Error('TDS cannot exceed gross');S.tds[fd.m]={gross:g,tds:t};audit('payslip',fd.m);changed()});
 }
 function vScore(){
   const sc=S.scores.slice().sort((a,b)=>a.date<b.date?1:-1);return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Credit score</h2><button class="btn s p" data-act="addScore">Add reading</button></div>
-   <div class="card" style="margin-top:10px">${sc.length?sc.map(s=>`<div class="row"><span class="pill">${h(dName(s.date)+' '+s.date.slice(0,4))}</span><div class="g">${h(s.bureau)}</div><b class="${s.score>=750?'good':s.score<650?'bad':''}">${h(s.score)}</b></div>`).join(''):'<p class="mut">Log your CIBIL / Experian score monthly. 750+ gets the best loan rates.</p>'}</div></section>`;
+   <div class="card" style="margin-top:10px">${sc.length?sc.map(s=>`<div class="row"><span class="pill">${h(dName(s.date)+' '+s.date.slice(0,4))}</span><div class="g">${h(s.bureau)}</div><b class="${s.score>=750?'good':s.score<650?'bad':''}">${h(s.score)}</b><button class="btn s" data-act="delScore" data-id="${S.scores.indexOf(s)}" aria-label="Delete reading">✕</button></div>`).join(''):'<p class="mut">Log your CIBIL / Experian score monthly. 750+ gets the best loan rates.</p>'}</div></section>`;
 }
 function vCats(){
   return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Categories</h2><button class="btn s p" data-act="addCat">Add</button></div>
@@ -839,11 +844,20 @@ function txDetail(id){
   openSheet(TXT[t.type],`<p style="margin:0"><b>${h(t.desc)}</b><br><span class="mut sm">${h(dName(t.date)+' '+t.date.slice(0,4))} · recorded ${h(new Date(t.at).toLocaleString('en-IN'))}</span></p>
    <table><thead><tr><th>Ledger line</th><th class="n">Debit</th><th class="n">Credit</th></tr></thead><tbody>${t.lines.map(l=>`<tr><td>${h(lineName(l.a))}</td><td class="n">${l.dr?R(l.dr):''}</td><td class="n">${l.cr?R(l.cr):''}</td></tr>`).join('')}</tbody></table>
    ${t.status==='REVERSED'?'<p class="sm mut">This entry was reversed. Both stay in history.</p>':''}
-   ${can?`<div class="acts"><button type="button" class="btn s" data-act="correct" data-id="${h(t.id)}">Correct it</button><button type="button" class="btn s d" data-act="rev" data-id="${h(t.id)}">Reverse (cancel)</button></div><p class="sm mut">Entries are never edited. “Correct it” reverses this one and opens a new form pre-filled.</p>`:''}`,null);
+   ${can?`<div class="acts"><button type="button" class="btn s" data-act="correct" data-id="${h(t.id)}">Edit (correct)</button><button type="button" class="btn s d" data-act="rev" data-id="${h(t.id)}">Reverse (cancel)</button></div><p class="sm mut">Entries are never edited. “Correct it” reverses this one and opens a new form pre-filled.</p>`:''}`,null);
+}
+function openingOf(a){
+  const os=S.tx.filter(t=>t.type==='OPENING'&&t.status==='POSTED'&&t.lines.some(l=>l.a===a.id));const amt=t=>{const l=t.lines.find(l=>l.a===a.id);return LIAB.has(a.kind)?l.cr-l.dr:l.dr-l.cr};
+  let tot=0,date='';for(const t of os){tot+=amt(t);if(!date||t.date>date)date=t.date}if(a.openAsOf&&os.length)date=a.openAsOf;let billed=0;for(const t of os)if(t.date<date)billed+=amt(t);return{os,tot,date,billed};
+}
+function postOpening(x,ob,od,bl){
+  if(bl>ob)throw new Error('Billed amount cannot be more than the amount owed');const liab=LIAB.has(x.kind);x.openAsOf=od;
+  if(bl>0){const d0=pd(od);let st=onDay(d0.getFullYear(),d0.getMonth(),x.stmtDay);if(st>od)st=onDay(d0.getFullYear(),d0.getMonth()-1,x.stmtDay);post({type:'OPENING',date:st,desc:'Opening · last statement · '+x.name,lines:[{a:'eq:open',dr:bl},{a:x.id,cr:bl}]})}
+  const rest=ob-bl;if(rest>0)post({type:'OPENING',date:od,desc:'Opening balance · '+x.name,lines:liab?[{a:'eq:open',dr:rest},{a:x.id,cr:rest}]:[{a:x.id,dr:rest},{a:'eq:open',cr:rest}]});
 }
 function acctForm(k,a){
   const kind=a?.kind||k||'BANK';const isNew=!a;
-  const kindSel=isNew?`<label>Type<select name="kind" data-act="kindSel">${opt(Object.entries(KIND).filter(x=>x[0]!=='RECEIVABLE'),kind)}</select></label>`:'';
+  const kindSel=isNew?`<label>Type<select name="kind" data-act="kindSel">${opt(Object.entries(KIND).filter(x=>x[0]!=='RECEIVABLE'),kind)}</select></label>`:(['BANK','CASH','OTHER'].includes(kind)?`<label>Type<select name="kind2">${opt([['BANK','Bank account'],['CASH','Cash'],['OTHER','Other asset (wallet, deposit, loan given)']],kind)}</select></label>`:'');
   const ex={BANK:`<div class="two"><label>Bank<input name="bank" value="${h(a?.bank||'')}"></label><label>Last 4 digits<input name="last4" inputmode="numeric" maxlength="4" value="${h(a?.last4||'')}"></label></div><label>Minimum balance (₹)<input name="minBal" inputmode="decimal" value="${a?.minBal?a.minBal/100:''}"></label>`,
    CASH:'',
    CARD:`<div class="two"><label>Bank<input name="bank" value="${h(a?.bank||'')}"></label><label>Last 4 digits<input name="last4" inputmode="numeric" maxlength="4" value="${h(a?.last4||'')}"></label></div>
@@ -854,24 +868,27 @@ function acctForm(k,a){
    INVEST:`<div class="two"><label>Class<select name="cls">${opt(Object.entries(ICLASS),a?.cls||'MF')}</select></label><label>Asset type<select name="ac">${opt([['','Auto (from fund name)'],...Object.entries(ACN)],a?.ac||'')}</select></label></div>
      <div class="two"><label>Maturity date (FD/RD)<input type="date" name="maturity" value="${h(a?.maturity||'')}"></label><label>Rate % (FD/RD)<input name="rate" type="number" step="0.01" value="${h(a?.rate||'')}"></label></div>
      <label class="ck"><input type="checkbox" name="ef" ${a?.ef?'checked':''}> Part of my emergency fund (liquid fund / FD)</label>
-     <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>`,
+     <label class="ck"><input type="checkbox" name="elss" ${a?.elss?'checked':''}> ELSS tax saver (3-year lock-in)</label>${a?`<label>Statement ISIN (filled from CAMS; clear it if a statement matched the wrong fund)<input name="isin" maxlength="12" autocomplete="off" value="${h(a.isin||'')}"></label>`:''}`,
    LOAN:`<div class="two"><label>Interest rate %<input name="rate" type="number" step="0.01" required value="${h(a?.rate||'')}"></label><label>EMI (₹)<input name="emi" inputmode="decimal" required value="${a?.emi?a.emi/100:''}"></label></div>`,
    OTHER:''};
   const open=isNew?`<div class="two"><label>${kind==='CARD'?'Amount owed today (₹)':kind==='LOAN'?'Principal outstanding (₹)':kind==='INVEST'?'Invested so far — cost (₹)':'Balance today (₹)'}<input name="open" inputmode="decimal" value="0"></label><label>As of<input type="date" name="openDate" value="${today()}"></label></div>${kind==='INVEST'?'<label>Current market value (₹, blank = cost)<input name="mv" inputmode="decimal"></label>':''}${kind==='CARD'?'<label>Of this, billed on your last statement and still unpaid (₹, optional)<input name="billed" inputmode="decimal" placeholder="0"></label><p class="sm mut" style="margin:0">The rest counts as unbilled spending for your next statement.</p>':''}`:'';
   openSheet(isNew?'Add account':'Edit '+a.name,`${kindSel}<label>Name<input name="name" required maxlength="60" value="${h(a?.name||'')}" placeholder="${kind==='CARD'?'e.g. HDFC Millennia':'e.g. HDFC Salary'}"></label>${ex[kind]}${open}
-   ${isNew?'':`<label class="ck"><input type="checkbox" name="closed" ${a.closed?'checked':''}> Closed (keeps history, hides from lists)</label><button type="button" class="btn s d" data-act="delAcct" data-id="${h(a.id)}">Delete account…</button>`}
+   ${isNew||a.sys?'':(()=>{const op=openingOf(a);return `<fieldset><legend class="sm mut">Opening balance — correct it here</legend><div class="two"><label>${kind==='CARD'?'Amount owed':kind==='LOAN'?'Principal outstanding':kind==='INVEST'?'Invested (cost)':'Balance'} on opening date (₹)<input name="eopen" inputmode="decimal" value="${op.tot/100}"></label><label>Opening date<input type="date" name="eopenDate" value="${h(op.date||today())}"></label></div>${kind==='CARD'?`<label>Of this, billed on the last statement and unpaid (₹)<input name="ebilled" inputmode="decimal" value="${op.billed?op.billed/100:''}" placeholder="0"></label>`:''}<span class="sm mut">Changing these replaces the opening entry; later transactions are kept.</span></fieldset>`})()}
+   ${isNew?'':`<label class="ck"><input type="checkbox" name="closed" ${a.closed?'checked':''}> Closed (keeps history, hides from lists)</label><div class="acts" style="margin:0"><button type="button" class="btn s" data-act="mergeAcct" data-id="${h(a.id)}">Merge into another…</button><button type="button" class="btn s d" data-act="delAcct" data-id="${h(a.id)}">Delete account…</button></div>`}
    <p class="sm mut" style="margin:0">Never enter full account or card numbers, CVV, PIN or net-banking passwords.</p>`,fd=>{
     const x=a||{id:uid(),kind:fd.kind||kind};x.name=need((fd.name||'').trim(),'Name is required').slice(0,60);
     if(x.kind==='BANK'||x.kind==='CARD'){x.bank=(fd.bank||'').trim().slice(0,40);x.last4=last4(fd.last4)}
     if(x.kind==='BANK')x.minBal=optAmt(fd.minBal);
     if(x.kind==='CARD'){x.share=fd.share&&acct(fd.share)&&fd.share!==x.id?fd.share:'';if(x.share&&S.accounts.some(c=>c.share===x.id))throw new Error('Other cards already share this card’s limit; link them to one main card instead');x.limit=x.share?optAmt(fd.limit):amt(fd.limit,'Enter the credit limit');x.stmtDay=+fd.stmtDay;x.dueDay=+fd.dueDay;if(!(x.stmtDay>=1&&x.stmtDay<=31&&x.dueDay>=1&&x.dueDay<=31))throw new Error('Days must be 1–31');x.fee=optAmt(fd.fee);x.points=(fd.points||'').replace(/\D/g,'').slice(0,9)}
-    if(x.kind==='INVEST'){x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.ef=!!fd.ef}
+    if(x.kind==='INVEST'){if(!isNew){const ii=(fd.isin||'').trim().toUpperCase();if(ii&&!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(ii))throw new Error('ISIN should look like INF209K01YN0, or leave it blank');x.isin=ii}x.cls=fd.cls;x.ac=fd.ac||'';x.elss=!!fd.elss||(isNew&&isElss(x.name));x.maturity=fd.maturity||'';x.rate=fd.rate?+fd.rate:'';x.ef=!!fd.ef}
     if(x.kind==='LOAN'){x.rate=+fd.rate;if(!(x.rate>=0&&x.rate<60))throw new Error('Check the rate');x.emi=amt(fd.emi,'Enter the EMI')}
-    if(!isNew){x.closed=!!fd.closed;audit('edit account',x.name);changed();return}
+    if(!isNew){x.closed=!!fd.closed;if(fd.kind2&&['BANK','CASH','OTHER'].includes(fd.kind2)&&['BANK','CASH','OTHER'].includes(x.kind))x.kind=fd.kind2;
+      if(!x.sys&&fd.eopen!=null){const op=openingOf(x);const nv=optAmt(fd.eopen),nd=fd.eopenDate||op.date||today(),nb=x.kind==='CARD'?optAmt(fd.ebilled):0;
+        if(nb>nv)throw new Error('Billed amount cannot be more than the amount owed');
+        if(nv!==op.tot||nd!==op.date||nb!==op.billed){for(const t of op.os)reverse(t.id);postOpening(x,nv,nd,nb);audit('opening corrected',x.name+' '+RT(nv)+' as of '+nd);toast('Opening balance corrected')}}
+      audit('edit account',x.name);changed();return}
     const ob=optAmt(fd.open);S.accounts.push(x);
-    try{const od=fd.openDate||today();const bl=x.kind==='CARD'?optAmt(fd.billed):0;if(bl>ob)throw new Error('Billed amount cannot be more than the amount owed');
-      if(bl>0){const d0=pd(od);let st=onDay(d0.getFullYear(),d0.getMonth(),x.stmtDay);if(st>od)st=onDay(d0.getFullYear(),d0.getMonth()-1,x.stmtDay);post({type:'OPENING',date:st,desc:'Opening · last statement · '+x.name,lines:[{a:'eq:open',dr:bl},{a:x.id,cr:bl}]})}
-      const rest=ob-bl;if(rest>0){const liab=LIAB.has(x.kind);post({type:'OPENING',date:od,desc:'Opening balance · '+x.name,lines:liab?[{a:'eq:open',dr:rest},{a:x.id,cr:rest}]:[{a:x.id,dr:rest},{a:'eq:open',cr:rest}]})}
+    try{postOpening(x,ob,fd.openDate||today(),x.kind==='CARD'?optAmt(fd.billed):0);
       if(x.kind==='INVEST'){x.mv=fd.mv?amt(fd.mv,'Check market value'):null;x.mvDate=fd.mv?today():''}}
     catch(e){S.accounts.pop();throw e}
     audit('add account',x.name);changed();toast('Account added');
@@ -898,6 +915,24 @@ function deleteAccount(id){
   for(const g of S.goals)g.accts=(g.accts||[]).filter(x=>x!==id);for(const c of im.sharers)c.share='';S.recon=S.recon.filter(r=>r.a!==id);
   for(const c of S.claims){if(c.txId&&im.ids.has(c.txId)){c.txId=null;c.actual=0;if(!c.da&&!c.fuel&&c.status==='PENDING')c.status='CANCELLED'}if(c.paidTx&&im.ids.has(c.paidTx)){c.status='PENDING';c.paidTx=null;c.paidDate=null}}
   audit('delete account',a.name+' · '+im.all.length+' entries removed');changed();
+}
+const mergeGroup=k=>['BANK','CASH','OTHER'].includes(k)?['BANK','CASH','OTHER']:[k];
+function mergeAccount(fromId,toId){
+  const a=acct(fromId),b=acct(toId);if(!a||!b||a===b||a.sys||b.sys)throw new Error('Pick another account');
+  const mvA=a.kind==='INVEST'?mv(a):0,mvB=b.kind==='INVEST'?mv(b):0,hadMv=a.mv!=null||b.mv!=null;
+  for(const t of S.tx)for(const l of t.lines)if(l.a===fromId)l.a=toId;
+  S.tx=S.tx.filter(t=>!t.lines.every(l=>l.a===toId));
+  for(const x of S.sips){if(x.to===fromId)x.to=toId;if(x.from===fromId)x.from=toId}for(const x of S.subs)if(x.acct===fromId)x.acct=toId;
+  for(const g of S.goals)g.accts=[...new Set((g.accts||[]).map(x=>x===fromId?toId:x))];for(const r of S.recon)if(r.a===fromId)r.a=toId;
+  for(const c of S.accounts)if(c.share===fromId)c.share=rootCard(b).id===c.id?'':rootCard(b).id;
+  if(b.kind==='INVEST'&&hadMv){b.mv=mvA+mvB;b.mvDate=today()}if(b.kind==='INVEST'&&!b.isin&&a.isin)b.isin=a.isin;if(a.elss)b.elss=true;
+  S.accounts=S.accounts.filter(x=>x.id!==fromId);ver++;audit('merge account',a.name+' → '+b.name);changed();
+}
+function mergeSheet(id){
+  const a=acct(id);const targets=active(mergeGroup(a.kind)).filter(x=>x.id!==id&&!x.sys);
+  if(!targets.length)return toast('No other '+KIND[a.kind].toLowerCase()+' to merge into');
+  openSheet('Merge '+a.name,`<p style="margin:0">Moves all of this account’s entries, opening balance, SIPs and links into the account you pick, then removes <b>${h(a.name)}</b>. Use it for duplicates, e.g. a fund added by hand and again from CAMS.</p>
+   <label>Merge into<select name="to">${opt(targets.map(x=>[x.id,x.name]),'')}</select></label><p class="sm mut" style="margin:0">Transfers between the two accounts cancel out and are removed. Totals stay the same.</p>`,fd=>{const b=acct(fd.to);mergeAccount(id,fd.to);toast('Merged into '+b.name)},'Merge');
 }
 function deleteSheet(id){
   const a=acct(id);const im=acctImpact(id);
@@ -1095,8 +1130,17 @@ function insForm(i){
    <label class="ck"><input type="checkbox" name="emp" ${i?.emp?'checked':''}> Provided by employer (ends if you change jobs)</label>${i?`<button type="button" class="btn s d" data-act="delIns" data-id="${h(i.id)}">Delete policy</button>`:''}`,fd=>{
     const x=i||{id:uid()};x.type=fd.type;x.insurer=need(fd.insurer.trim(),'Insurer required');x.cover=amt(fd.cover,'Enter cover');x.premium=amt(fd.premium,'Enter premium');x.freq=fd.freq;x.renew=fd.renew;x.nominee=fd.nominee.trim();x.last4=last4(fd.last4);x.covers=(fd.covers||'').trim().slice(0,80);x.emp=!!fd.emp;if(!i)S.ins.push(x);audit('insurance',x.insurer);changed()});
 }
+const PROTECTED_CATS=['Salary','Allowances','Capital gains','Unreimbursed work','Untracked spending','Loan interest','Other income','Insurance premium','Subscriptions'];
+function catDelSheet(id){
+  const c=cat(id);const n=S.tx.filter(t=>t.lines.some(l=>l.a==='c:'+id)).length;const others=S.cats.filter(x=>x.kind===c.kind&&x.id!==id);
+  openSheet('Delete '+c.name,`<p style="margin:0">${n?`${n} entr${n===1?'y uses':'ies use'} this category. Pick where they should go; totals stay the same.`:'No entries use this category.'}</p>${n?`<label>Move entries to<select name="to">${opt(others.map(x=>[x.id,x.name]),'')}</select></label>`:''}`,fd=>{
+    if(n){const to=need(cat(fd.to)&&fd.to,'Pick a category');for(const t of S.tx)for(const l of t.lines)if(l.a==='c:'+id)l.a='c:'+to;for(const x of S.subs)if(x.cat===id)x.cat=to}
+    else for(const x of S.subs)if(x.cat===id)x.cat=catBy('Subscriptions')?.id;
+    S.cats=S.cats.filter(x=>x.id!==id);ver++;audit('category removed',c.name);changed();toast(c.name+' removed')},'Delete');
+}
 function catForm(c){
   openSheet(c?'Edit category':'Add category',`<label>Name<input name="name" required maxlength="40" value="${h(c?.name||'')}"></label>${c?'':`<label>Kind<select name="kind">${opt([['EXP','Expense'],['INC','Income']],'EXP')}</select></label>`}
+   ${c&&!PROTECTED_CATS.includes(c.name)?`<button type="button" class="btn s d" data-act="delCat" data-id="${h(c.id)}">Delete or merge…</button>`:''}
    ${!c||c.kind==='EXP'?`<label>Monthly budget (₹, optional)<input name="budget" inputmode="decimal" value="${c?.budget?c.budget/100:''}"></label><label class="ck"><input type="checkbox" name="fixed" ${c?.fixed?'checked':''}> Fixed cost (rent, EMI, bills)</label>`:''}`,fd=>{
     const x=c||{id:(fd.kind==='INC'?'i':'e')+uid(),kind:fd.kind};const nm=need(fd.name.trim(),'Name it');if(S.cats.some(o=>o!==x&&o.name===nm&&o.kind===x.kind))throw new Error('Already exists');
     if(c&&['Capital gains','Unreimbursed work','Loan interest','Salary'].includes(c.name)&&nm!==c.name)throw new Error('This category is used by the app; it cannot be renamed');
@@ -1114,8 +1158,8 @@ document.addEventListener('click',e=>{
    txType:()=>{const keep=Object.fromEntries(new FormData($('#sf')));addTx(b.dataset.t,{amt:toP(keep.amt)>0?toP(keep.amt):0,date:keep.date,desc:keep.desc})},
    addTx:()=>addTx(b.dataset.t||undefined,{id}),txDetail:()=>txDetail(id),
    rev:()=>confirmSheet('Reverse this entry? A mirror entry is posted on the same date; both stay in history.',()=>{reverse(id);toast('Reversed')},'Reverse'),
-   correct:()=>{const t=S.tx.find(x=>x.id===id);reverse(id);render();const acc=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.cr)?.a,to=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.dr)?.a,cl=t.lines.find(l=>l.a.startsWith('c:'))?.a.slice(2);
-     if(['OPENING','ADJUST','REVERSAL'].includes(t.type)){toast('Reversed');return}addTx(t.type,{amt:Math.max(...t.lines.map(l=>l.dr)),date:t.date,desc:t.desc,from:acc,to,cat:cl,title:'Corrected entry'})},
+   correct:()=>{const t=S.tx.find(x=>x.id===id);if(/^(claim|payout):/.test(t.meta||'')){closeSheet();go('more','reimb');toast('Edit or undo this from Work claims');return}reverse(id);render();const acc=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.cr)?.a,to=t.lines.find(l=>!l.a.startsWith('c:')&&!l.a.startsWith('eq:')&&l.dr)?.a,cl=t.lines.find(l=>l.a.startsWith('c:'))?.a.slice(2);
+     if(['OPENING','ADJUST','REVERSAL'].includes(t.type)){toast('Reversed');return}addTx(t.type,{amt:Math.max(...t.lines.map(l=>l.dr)),date:t.date,desc:t.desc,from:acc,to,cat:cl,id:t.lines.find(l=>acct(l.a)?.kind==='LOAN')?.a,title:'Corrected entry'})},
    addAcct:()=>acctForm(b.dataset.k),editAcct:()=>acctForm(null,acct(id)),
    kindSel:()=>{},
    recon:()=>reconSheet(id),
@@ -1151,7 +1195,13 @@ document.addEventListener('click',e=>{
    reloadVault:()=>{conflict=false;KEY=null;S=null;showLock()},
    forceSave:async()=>{conflict=false;renderBanner();dirty=true;try{await writeVault(true);dirty=false;setSave('Saved · encrypted')}catch{setSave('Not saved')}},
    demo:startDemo,
-   delAcct:()=>deleteSheet(id),
+   delAcct:()=>deleteSheet(id),mergeAcct:()=>mergeSheet(id),
+   claimEdit:()=>claimForm(S.claims.find(x=>x.id===id)),
+   payoutUndo:()=>confirmSheet('Undo this payout? The money comes off the bank account and the claims it covered go back to pending.',()=>{reverse(id);toast('Payout undone')},'Undo payout'),
+   delCat:()=>catDelSheet(id),
+   delScore:()=>confirmSheet('Delete this credit score reading?',()=>{S.scores.splice(+id,1);changed()},'Delete'),
+   payslipEdit:()=>payslipForm(id),
+   delPayslip:()=>confirmSheet('Delete the payslip for '+mName(id)+'?',()=>{delete S.tds[id];audit('payslip deleted',id);changed()},'Delete'),
    delSip:()=>confirmSheet('Delete this SIP schedule? Past investments stay in your history.',()=>{S.sips=S.sips.filter(x=>x.id!==id);audit('delete SIP',id);changed()},'Delete'),
    delSub:()=>confirmSheet('Delete this subscription? Past payments stay in your history.',()=>{S.subs=S.subs.filter(x=>x.id!==id);audit('delete subscription',id);changed()},'Delete'),
    delIns:()=>confirmSheet('Delete this policy? Premiums already paid stay in your history.',()=>{S.ins=S.ins.filter(x=>x.id!==id);audit('delete policy',id);changed()},'Delete'),
