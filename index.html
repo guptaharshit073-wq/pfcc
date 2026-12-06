@@ -398,7 +398,7 @@ function briefing(){
   const T=today(),Y=addDays(T,-1),day=+T.slice(8),lmM=monthAdd(curM(),-1);let ys=0,yn=0,lmTo=0;
   const ex=t=>{let v=0;for(const l of t.lines)if(l.a.startsWith('c:')&&cat(l.a.slice(2))?.kind==='EXP')v+=l.dr-l.cr;return v};
   for(const t of S.tx){if(t.date===Y){const v=ex(t);if(v>0){ys+=v;yn++}}if(mk(t.date)===lmM&&+t.date.slice(8)<=day)lmTo+=ex(t)}
-  const cm=monthStats(curM());const budget=S.cats.reduce((x,c)=>x+(c.budget||0),0)||avgExp();const[y,m]=curM().split('-').map(Number);const dl=dim(y,m-1)-day+1;
+  const cm=monthStats(curM());const budget=S.cats.reduce((x,c)=>x+catMonthly(c),0)||avgExp();const[y,m]=curM().split('-').map(Number);const dl=dim(y,m-1)-day+1;
   const left=budget-cm.exp;const due=upcoming(4).filter(u=>u[2]>0&&['card','sub','sip','ins'].includes(u[3]));
   return{ys,yn,mtd:cm.exp,lmTo,budget,left,perDay:left/dl,dl,due,checkin:!S.checkins[curM()],ct:claimTotals()};
 }
@@ -455,7 +455,7 @@ function insights(){
   const e3=[1,2,3].map(i=>monthStats(monthAdd(curM(),-i))),e6=[4,5,6].map(i=>monthStats(monthAdd(curM(),-i)));
   const se3=e3.reduce((x,s)=>x+s.exp,0),se6=e6.reduce((x,s)=>x+s.exp,0),si3=e3.reduce((x,s)=>x+s.inc,0),si6=e6.reduce((x,s)=>x+s.inc,0);
   if(se6>0&&si6>0){const eg=pct(se3-se6,se6),ig=pct(si3-si6,si6);if(eg>ig+5&&eg>8)out.push([1,'Lifestyle creep: spending up '+eg.toFixed(0)+'%','Your last 3 months cost more than the 3 before, faster than income ('+ig.toFixed(0)+'%).'])}
-  const subT=S.subs.filter(s=>s.on).reduce((x,s)=>x+(s.cycle==='Y'?s.amt/12:s.amt),0);if(subT>0)out.push([1,'Subscriptions cost '+RT(subT)+' a month','That is '+RT(subT*12)+' a year. Cancel any you have not used in 30 days.']);
+  const subT=S.subs.filter(s=>s.on).reduce((x,s)=>x+subMo(s),0);if(subT>0)out.push([1,'Subscriptions cost '+RT(subT)+' a month','That is '+RT(subT*12)+' a year. Cancel any you have not used in 30 days.']);
   const ct=claimTotals();if(ct.n)out.push([ct.late?2:1,RT(ct.total)+' in work claims pending',ct.late?ct.late+' claim(s) are past their expected 25th payout. Follow up with finance.':'Expected by '+dName(ct.next)+'. Allowances count as income only once paid.']);
   if(!S.checkins[curM()]&&S.accounts.some(a=>!a.sys))out.push([2,'Month-start check-in pending','Salary and TDS, investment values, bank balances and card limits keep every number here honest.']);
   const hi=S.ins.filter(i=>i.type==='HEALTH');if(hi.length&&hi.every(i=>i.emp))out.push([1,'Health cover is only through your employer','It ends if you switch jobs. A personal ₹10L+ policy bought young costs less and keeps waiting periods running.']);
@@ -597,14 +597,14 @@ function safeToSpend(){
   // budget = income credited − what the plan sets aside for goals; fixed bills, EMIs and other spending come out of it
   const inc=cm.inc||avgInc();const sipT=S.sips.filter(x=>x.on).reduce((x,y)=>x+y.amt,0);
   const tgt=S.plan?goalRows().reduce((x,g)=>x+(g.sug||0),0):sipT;const inv=tgt;
-  const fp=[1,2,3].map(i=>monthStats(monthAdd(m,-i)).fixed).filter(v=>v>0);const fixAvg=fp.length?Math.round(fp.reduce((a,b)=>a+b,0)/fp.length):0;const fixed=cm.fixed;
-  const varSpent=Math.max(0,cm.exp-cm.fixed);const lic=catBy('Loan interest');const intPaid=lic?(cm.byCat[lic.id]||0):0;const emiPrin=Math.max(0,cm.emi-intPaid);
+  const fp=[1,2,3].map(i=>{const mm=monthAdd(m,-i);return fixedMonthlyOnly(monthStats(mm),mm)}).filter(v=>v>0);const fixAvg=fp.length?Math.round(fp.reduce((a,b)=>a+b,0)/fp.length):0;const fb=fixedForBudget(cm,m);const fixed=fb.actual+fb.share+fb.subShare;const fixShare=fb.share,subShare=fb.subShare;
+  const varSpent=Math.max(0,cm.exp-cm.fixed-fb.subOther);const lic=catBy('Loan interest');const intPaid=lic?(cm.byCat[lic.id]||0):0;const emiPrin=Math.max(0,cm.emi-intPaid);
   // one-off: card bills that came in as opening balances (spent before tracking) and were paid this month
   let preCard=0;for(const a of S.accounts.filter(x=>x.kind==='CARD')){const op=openingOf(a);if(!op.os.length||op.tot<=0)continue;const om=mk(op.date);if(om!==m&&om!==monthAdd(m,-1))continue;
     let paid=0;for(const t of S.tx){if(t.status!=='POSTED'||mk(t.date)!==m)continue;const ty=t.type==='REVERSAL'?t.ot:t.type;if(ty!=='CARD_PAY')continue;for(const l of t.lines)if(l.a===a.id)paid+=l.dr-l.cr}
     preCard+=Math.min(op.tot,Math.max(0,paid))}
-  const pool=inc-tgt;const budgetLeft=pool-fixed-varSpent-emiPrin-preCard;const fixRemain=Math.max(0,fixAvg-fixed);const afterExp=budgetLeft-fixRemain-dEmi;
-  return{later,laterDue,preCard,tgt,sipT,fixAvg,fixRemain,afterExp,left,perDay:left/dl,dl,cashIn,held,minH,efH,goalHeld,cardDue,billed,unbilled,due,dSip,dBill,dEmi,dPrem,inc,usedAvg:!cm.inc,inv,fixed,varSpent,emiPrin,pool,budgetLeft,cashLeft:left};
+  const pool=inc-tgt;const budgetLeft=pool-fixed-varSpent-emiPrin-preCard;const fixRemain=Math.max(0,fixAvg-fb.actual);const afterExp=budgetLeft-fixRemain-dEmi;
+  return{subShare,fixShare,later,laterDue,preCard,tgt,sipT,fixAvg,fixRemain,afterExp,left,perDay:left/dl,dl,cashIn,held,minH,efH,goalHeld,cardDue,billed,unbilled,due,dSip,dBill,dEmi,dPrem,inc,usedAvg:!cm.inc,inv,fixed,varSpent,emiPrin,pool,budgetLeft,cashLeft:left};
 }
 function vHome(){
   const p=position(),cm=monthStats(curM()),lm=monthStats(monthAdd(curM(),-1)),hl=health(),ins=insights(),up=upcoming(),f=fi();
@@ -620,7 +620,7 @@ function vHome(){
    <div class="bar" style="margin-top:12px;height:9px"><i class="${sf.budgetLeft<0?'o':''}" style="width:${sf.pool>0?Math.min(100,(sf.fixed+sf.varSpent+sf.emiPrin+sf.preCard)/sf.pool*100).toFixed(0):100}%"></i></div>
    <div class="sm" style="margin-top:6px">Budget left this month: <b class="amt">${R(sf.budgetLeft)}</b> of ${R(sf.pool)}${sf.budgetLeft<sf.left?' · spending beyond this uses savings, not this month’s income':''}</div>
    <div class="brk"><span>Income ${R(sf.inc)}${sf.usedAvg?' (avg, salary not yet in)':''}</span><span>− For goals ${R(sf.tgt)}</span><span>= Budget ${R(sf.pool)}</span></div>
-   <div class="brk"><span>− Fixed bills ${R(sf.fixed)}</span>${sf.emiPrin?`<span>− EMIs ${R(sf.emiPrin)}</span>`:''}<span>− Other spending ${R(sf.varSpent)}</span>${sf.preCard?`<span>− Card bills from before you started tracking ${R(sf.preCard)} (this month only)</span>`:''}</div>
+   <div class="brk"><span>− Fixed bills ${R(sf.fixed)}${sf.subShare||sf.fixShare?` (incl. ${[sf.subShare?R(sf.subShare)+' recurring bills, as a monthly share':'',sf.fixShare?R(sf.fixShare)+' set aside for quarterly / yearly costs':''].filter(Boolean).join(', ')})`:''}</span>${sf.emiPrin?`<span>− EMIs ${R(sf.emiPrin)}</span>`:''}<span>− Other spending ${R(sf.varSpent)}</span>${sf.preCard?`<span>− Card bills from before you started tracking ${R(sf.preCard)} (this month only)</span>`:''}</div>
    <div class="sm" style="opacity:.85;margin-top:4px">${[sf.fixRemain||sf.dEmi?'Still expected: '+[sf.fixRemain?'fixed bills ~'+R(sf.fixRemain):'',sf.dEmi?'EMIs '+R(sf.dEmi):''].filter(Boolean).join(', ')+' → '+R(sf.afterExp)+' after these':'',S.plan?[Math.abs(sf.sipT-sf.tgt)>=50000?'SIPs running '+R(sf.sipT)+' vs '+R(sf.tgt)+' your plan suggests':'',(()=>{const c=plCompute().res.capacity;const pi=c?Math.round(c.income*100):0;return pi&&sf.inc&&Math.abs(pi-sf.inc)/sf.inc>0.1?'your plan assumes income of '+R(pi)+' a month, so its suggested amounts are off; update Financial plan → Inputs':''})()].filter(Boolean).join(' · '):'For goals = your active SIPs (set up the Financial plan to use its suggested amounts)'].filter(Boolean).join(' · ')}</div></div>
    <div><div class="mini"><div>Net worth<b>${R(p.nw)}</b></div>${S.plan?`<div>FI age<b>${plCompute().fi.age??'60+'}</b></div>`:`<div>FI progress<b>${f.progress.toFixed(1)}%</b></div>`}<div>Health<b>${hl.score}/100</b></div></div>
    <div class="sm" style="opacity:.85;margin:12px 0 4px">Income <span style="display:inline-block;width:10px;height:10px;background:#a78bfa;border-radius:3px"></span> vs spending <span style="display:inline-block;width:10px;height:10px;background:#fb7185;border-radius:3px"></span> · 12 months</div><div class="fig" style="min-height:150px"><svg data-fig="flow" role="img" aria-label="Monthly income and spending, last 12 months"></svg></div></div>
@@ -670,7 +670,7 @@ function vActivity(){
   return `<div class="wrap"><section class="sec"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="flex:1">${h(mName(actM))}</h2>
    <button class="btn s" data-act="mPrev" aria-label="Previous month">‹</button><button class="btn s" data-act="mNow">This month</button><button class="btn s" data-act="mNext" aria-label="Next month">›</button></div>
    <div class="card" style="margin-top:10px"><div class="stat"><div>Income<b>${R(st.inc)}</b></div><div>Spent<b>${R(st.exp)}</b></div><div>Invested<b>${R(st.inv)}</b></div><div>Savings rate<b>${st.inc?st.rate.toFixed(0)+'%':'—'}</b></div></div></div></section>
-  <section class="sec"><div class="grid"><div class="card"><h3>Spending vs budget</h3>${cats.length?cats.map(c=>{const v=st.byCat[c.id]||0;const b=c.budget||0;return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${h(c.name)}${c.fixed?' <span class="pill">fixed</span>':''}</span><span>${R(v)}${b?' <span class="sm mut">of '+R(b)+'</span>':''}</span></div><div class="bar"><i class="${b&&v>b?'o':''}" style="width:${b?Math.min(100,v/b*100).toFixed(0):100}%"></i></div></div>`}).join(''):'<p class="mut">No spending this month.</p>'}
+  <section class="sec"><div class="grid"><div class="card"><h3>Spending vs budget</h3>${cats.length?cats.map(c=>{const p=catPer(c);const v=p==='M'?(st.byCat[c.id]||0):perSpend(c,actM);const b=c.budget||0;return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${h(c.name)}${c.fixed?' <span class="pill">fixed</span>':''}${p!=='M'?' <span class="sm mut">this '+PER_N[p]+'</span>':''}</span><span>${R(v)}${b?' <span class="sm mut">of '+R(b)+'</span>':''}</span></div><div class="bar"><i class="${b&&v>b?'o':''}" style="width:${b?Math.min(100,v/b*100).toFixed(0):100}%"></i></div></div>`}).join(''):'<p class="mut">No spending this month.</p>'}
    <div class="acts"><button class="btn s" data-act="go" data-to="cats">Edit categories & budgets</button></div></div>
    <div class="card"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><h3 style="flex:1;margin:0">Transactions</h3><label class="sm mut"><input type="checkbox" data-act="corr" ${showCorr?'checked':''}> show corrections</label></div>
    <div class="chips" style="margin:2px 0 8px">${[['all','All'],['in','Money in'],['out','Money out'],['ops','Transfers & other']].map(([k,n])=>`<button class="chip" data-act="actF" data-id="${k}" aria-pressed="${actF===k}">${n} · ${cnt[k]}</button>`).join('')}</div>
@@ -799,14 +799,14 @@ const PROMPTS={
 function aiData(){
   const p=position(),f=fi(),hl=health(),pl=plan(),ct=claimTotals(),td=tdsFY();const r=x=>Math.round((x||0)/100);
   const months=[];for(let i=5;i>=0;i--){const m=monthAdd(curM(),-i);const s=monthStats(m);months.push({month:m,income:r(s.inc),spend:r(s.exp),invested:r(s.inv),savingsRatePct:+s.rate.toFixed(1)})}
-  const tops=m=>{const s=monthStats(m);return Object.entries(s.byCat).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([id,v])=>({category:cat(id)?.name,amount:r(v),monthlyBudget:r(cat(id)?.budget)}))};
+  const tops=m=>{const s=monthStats(m);return Object.entries(s.byCat).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([id,v])=>({category:cat(id)?.name,amount:r(v),monthlyBudget:r(cat(id)?catMonthly(cat(id)):0)}))};
   const b=briefing();const al=allocType();
   return{today:today(),age:age(),netWorth:r(p.nw),assets:r(p.assets),liabilities:r(p.liab),cashAndBank:r(p.bank),emergencyFundMonths:+hl.efm.toFixed(1),emergencyTargetMonths:S.profile.efMonths,
    investments:{cost:r(p.cost),marketValue:r(p.value),byAssetType:{equity:r(al.EQ),debt:r(al.DEBT),gold:r(al.GOLD),hybrid:r(al.HYB)}},creditCardUtilisationPct:+hl.util.toFixed(1),
    months,thisMonthTopSpend:tops(curM()),lastMonthTopSpend:tops(monthAdd(curM(),-1)),yesterdaySpend:r(b.ys),monthToDateSpend:r(b.mtd),sameDayLastMonthSpend:r(b.lmTo),spendLevelThisMonth:r(b.budget),
    dueNextDays:upcoming(10).filter(u=>u[2]>0).map(u=>({date:u[0],what:u[3]==='card'?'credit card bill':u[3]==='sip'?'SIP':u[3]==='sub'?'subscription':u[3]==='ins'?'insurance premium':u[3]==='reimb'?'expected reimbursement':'other',amount:r(u[2])})),
    activeSipsMonthly:r(pl.sipT),avgMonthlyIncome:r(pl.inc),avgMonthlySpend:r(pl.exp),freeToDeployMonthly:r(pl.free0),idleCash:r(pl.idle),targetEquityPct:pl.eqT,currentEquityPct:+pl.eqNow.toFixed(0),
-   subscriptionsMonthly:r(S.subs.filter(s=>s.on).reduce((x,s)=>x+(s.cycle==='Y'?s.amt/12:s.amt),0)),
+   subscriptionsMonthly:r(S.subs.filter(s=>s.on).reduce((x,s)=>x+subMo(s),0)),
    goals:S.goals.map(g=>{const c=goalCalc(g);return{name:g.name,term:goalTerm(g),date:g.date,costToday:r(g.target),costThen:r(c.fv),achieved:r(c.cur),monthlyNeeded:r(c.need),sipLinked:r(c.sip)}}),
    fi:{fiNumber:r(f.target),investedForFi:r(f.corpus),progressPct:+f.progress.toFixed(1),projectedFiAge:f.fiAge?+f.fiAge.toFixed(1):null,assumedReturnPct:S.profile.ret,inflationPct:S.profile.infl},
    healthScore:hl.score,insurance:{termCover:r(hl.term),healthCover:r(hl.hl),healthOnlyEmployer:S.ins.filter(i=>i.type==='HEALTH').every(i=>i.emp)&&S.ins.some(i=>i.type==='HEALTH')},
@@ -838,8 +838,8 @@ function vPlans(){
    <div class="card" style="margin-top:10px">${S.sips.length?S.sips.map(s=>{const d=nextOn(s.day);const m=mk(T);const done=sipDone(s,m);return `<div class="row"><div class="g"><div class="t">${h(s.name)} ${s.on?'':'<span class="pill">paused</span>'}</div><div class="sm mut">${R(s.amt)} on day ${s.day} · ${h(acct(s.from)?.name||'')} → ${h(acct(s.to)?.name||'')}</div></div>
    ${done?'<span class="pill ok">done this month</span>':s.on?`<button class="btn s p" data-act="sipDo" data-id="${h(s.id)}">Mark paid</button>`:''}<button class="btn s" data-act="editSip" data-id="${h(s.id)}">Edit</button></div>`}).join(''):'<p class="mut">No SIPs. A scheduled SIP is only a plan; mark it paid each month and the fund’s invested amount and current value go up by the instalment.</p>'}</div></section>
   <section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Subscriptions & recurring bills</h2><button class="btn s p" data-act="addSub">Add</button></div>
-   <div class="card" style="margin-top:10px">${S.subs.length?S.subs.map(s=>`<div class="row"><div class="g"><div class="t">${h(s.name)} ${s.on?'':'<span class="pill">cancelled</span>'}</div><div class="sm mut">${R(s.amt)} ${s.cycle==='Y'?'yearly':'monthly'} · next ${h(dName(s.next))} · ${h(acct(s.acct)?.name||'')}</div></div>${s.on?`<button class="btn s p" data-act="subPay" data-id="${h(s.id)}">Record payment</button>`:''}<button class="btn s" data-act="editSub" data-id="${h(s.id)}">Edit</button></div>`).join(''):'<p class="mut">Track Netflix, gym, rent, phone and other repeating costs.</p>'}
-   <p class="sm mut">Monthly total: ${R(S.subs.filter(s=>s.on).reduce((x,s)=>x+(s.cycle==='Y'?Math.round(s.amt/12):s.amt),0))}</p></div></section>`;
+   <div class="card" style="margin-top:10px">${S.subs.length?S.subs.map(s=>`<div class="row"><div class="g"><div class="t">${h(s.name)} ${s.on?'':'<span class="pill">cancelled</span>'}</div><div class="sm mut">${R(s.amt)} ${subCycleName(s)} · next ${h(dName(s.next))} · ${h(acct(s.acct)?.name||'')}</div></div>${s.on?`<button class="btn s p" data-act="subPay" data-id="${h(s.id)}">Record payment</button>`:''}<button class="btn s" data-act="editSub" data-id="${h(s.id)}">Edit</button></div>`).join(''):'<p class="mut">Track Netflix, gym, rent, phone and other repeating costs.</p>'}
+   <p class="sm mut">Monthly total: ${R(Math.round(S.subs.filter(s=>s.on).reduce((x,s)=>x+subMo(s),0)))}</p></div></section>`;
 }
 function vReimb(){
   const ct=claimTotals(),p=S.profile;const cl=S.claims.slice().sort((a,b)=>a.date<b.date?1:-1);
@@ -1021,7 +1021,7 @@ function vScore(){
 }
 function vCats(){
   return `<section class="sec"><div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">Categories</h2><button class="btn s p" data-act="addCat">Add</button></div>
-   ${['EXP','INC'].map(k=>`<div class="card" style="margin-top:10px"><h3>${k==='EXP'?'Expenses':'Income'}</h3>${S.cats.filter(c=>c.kind===k).map(c=>`<div class="row"><div class="g t">${h(c.name)} ${c.fixed?'<span class="pill">fixed</span>':''}</div>${c.budget?'<span class="sm mut">budget '+RT(c.budget)+'</span>':''}<button class="btn s" data-act="editCat" data-id="${h(c.id)}">Edit</button></div>`).join('')}</div>`).join('')}</section>`;
+   ${['EXP','INC'].map(k=>`<div class="card" style="margin-top:10px"><h3>${k==='EXP'?'Expenses':'Income'}</h3>${S.cats.filter(c=>c.kind===k).map(c=>`<div class="row"><div class="g t">${h(c.name)} ${c.fixed?'<span class="pill">fixed</span>':''}</div>${c.budget?'<span class="sm mut">'+(c.fixed?'usually ':'budget ')+RT(c.budget)+'/'+PER_N[catPer(c)]+'</span>':catPer(c)!=='M'?'<span class="sm mut">'+PER_N[catPer(c)]+'ly</span>':''}<button class="btn s" data-act="editCat" data-id="${h(c.id)}">Edit</button></div>`).join('')}</div>`).join('')}</section>`;
 }
 function vProfile(){
   const p=S.profile;return `<section class="sec"><h2>Profile & FI assumptions</h2><form class="card f" id="profForm" style="margin-top:10px">
@@ -1595,6 +1595,30 @@ function goalDoneSheet(id){
 function doneSection(){const d=S.done||[];if(!d.length)return '';
   return `<div class="card" style="margin-top:10px"><h3 style="margin:0">Achieved</h3>${[...d].sort((a,b)=>a.date<b.date?1:-1).map(x=>`<div class="row"><div class="g"><div class="t"><b>${h(x.name)}</b> <span class="pill ok">done</span></div><div class="sm mut">${h(dName(x.date)+' '+x.date.slice(0,4))}${x.cost?' · cost '+R(x.cost):''}${x.planned&&x.cost?' (planned '+R(x.planned)+' in today’s ₹)':''}${x.loan?' · loan '+R(x.loan):''}</div></div><button class="btn s" data-act="doneUndo" data-id="${h(x.id)}">Remove</button></div>`).join('')}</div>`}
 
+/* ---------- how often: categories (monthly / quarterly / yearly) and subscriptions ---------- */
+const PER_M={M:1,Q:3,Y:12},PER_N={M:'month',Q:'quarter',Y:'year'};
+const catPer=c=>PER_M[c&&c.per]?c.per:'M';
+const catMonthly=c=>Math.round((c.budget||0)/PER_M[catPer(c)]);
+const subMo=s=>s.amt/(s.cycle==='Y'?12:s.cycle==='Q'?3:1);
+const subCycleName=s=>s.cycle==='Y'?'yearly':s.cycle==='Q'?'quarterly':'monthly';
+/* months of the calendar quarter / year that contain m, up to m */
+function perMonths(per,m){const[y,mm]=m.split('-').map(Number);const s=per==='Y'?1:per==='Q'?Math.floor((mm-1)/3)*3+1:mm;const out=[];for(let k=s;k<=mm;k++)out.push(y+'-'+String(k).padStart(2,'0'));return out}
+const perSpend=(c,m)=>perMonths(catPer(c),m).reduce((x,mm)=>x+(monthStats(mm).byCat[c.id]||0),0);
+/* spending recorded through a recurring bill's "Record payment", by category, for month m */
+function subSpentMap(m){const o={};for(const t of S.tx){if(t.status!=='POSTED'||t.type!=='EXPENSE'||!(t.meta||'').startsWith('sub:')||mk(t.date)!==m)continue;for(const l of t.lines)if(String(l.a).startsWith('c:'))o[l.a.slice(2)]=(o[l.a.slice(2)]||0)+l.dr-l.cr}return o}
+/* fixed costs for the budget: every active recurring bill as its monthly share (1/3 quarterly, 1/12 yearly), whether paid yet or not;
+   other fixed spending as actually spent, except quarterly / yearly categories without recurring bills, which are spread too */
+function fixedForBudget(st,m){const ss=subSpentMap(m);const subCats=new Set(S.subs.filter(s=>s.on).map(s=>s.cat));let actual=0,share=0,shareN=0;
+  for(const c of S.cats){if(c.kind!=='EXP'||!c.fixed)continue;const p=catPer(c);const own=Math.max(0,(st.byCat[c.id]||0)-(ss[c.id]||0));
+    if(p==='M'||subCats.has(c.id)){actual+=own;continue}
+    let v=c.budget?Math.round(c.budget/PER_M[p]):0;if(!v){let t=0;for(let i=0;i<12;i++)t+=monthStats(monthAdd(m,-i)).byCat[c.id]||0;v=Math.round(t/12)}
+    if(v>0){share+=v;shareN++}}
+  const subShare=Math.round(S.subs.filter(s=>s.on).reduce((x,s)=>x+subMo(s),0));
+  let subOther=0;for(const id in ss){const c=cat(id);if(c&&!c.fixed)subOther+=ss[id]}
+  return{actual,share,shareN,subShare,subOther}}
+const fixedMonthlyOnly=(st,m)=>{const ss=m?subSpentMap(m):{};return S.cats.filter(c=>c.kind==='EXP'&&c.fixed&&catPer(c)==='M').reduce((x,c)=>x+Math.max(0,(st.byCat[c.id]||0)-(ss[c.id]||0)),0)};
+const nonMonthlyFixedSpent=st=>S.cats.filter(c=>c.kind==='EXP'&&c.fixed&&catPer(c)!=='M').reduce((x,c)=>x+(st.byCat[c.id]||0),0);
+
 /* ---------- sheets & forms ---------- */
 let sheetSubmit=null,lastFocus=null;
 function openSheet(title,body,onSubmit,submitLabel='Save'){
@@ -1680,9 +1704,9 @@ function saveTx(type,fd){
    case'LOAN_IN':{const ln=req(fd.loan,'Choose a loan'),to=req(fd.to,'Choose an account');L=[{a:to,dr:a},{a:ln,cr:a}];break}
   }
   L=applyInOpen(L,fd,date);
-  const meta=fd.meta&&/^sip:[\w-]+:\d{4}-\d{2}$/.test(fd.meta)?fd.meta:undefined;
+  const meta=fd.meta&&/^sip:[\w-]+:\d{4}-\d{2}$/.test(fd.meta)?fd.meta:(type==='EXPENSE'&&fd.sub&&S.subs.some(x=>x.id===fd.sub)?'sub:'+fd.sub:undefined);
   post({type,date,desc:desc||(type==='INVEST'&&!meta?'Lump sum · '+(acct(L[0].a)?.name||''):TXT[type]),lines:L,meta});
-  if(fd.sub){const s=S.subs.find(x=>x.id===fd.sub);if(s){s.next=addMonths(s.next,s.cycle==='Y'?12:1);changed()}}
+  if(fd.sub){const s=S.subs.find(x=>x.id===fd.sub);if(s){s.next=addMonths(s.next,s.cycle==='Y'?12:s.cycle==='Q'?3:1);changed()}}
   if(fd.ins){const p=S.ins.find(x=>x.id===fd.ins);if(p){p.renew=(p.type==='TERM'||p.type==='LIFE')?(insDates(p).find(x=>x>date)||''):addMonths(p.renew||date,INS_PER[p.freq]||12);changed()}}
 }
 function txDetail(id){
@@ -2011,7 +2035,7 @@ function sipPick(){
    :`<p style="margin:0">No SIPs set up yet. Add each SIP once (amount, date, fund, bank); after that you only tap “Mark paid” each month.</p><button type="button" class="btn p" data-act="addSip">Add SIP</button><p class="sm mut" style="margin:0">One-off purchase instead? Close this and choose Lump sum.</p>`,null);
 }
 function subForm(s){
-  openSheet(s?'Edit':'Add subscription / bill',`<label>Name<input name="name" required maxlength="60" value="${h(s?.name||'')}"></label><div class="two"><label>Amount (₹)<input name="amt" inputmode="decimal" required value="${s?s.amt/100:''}"></label><label>Every<select name="cycle">${opt([['M','Month'],['Y','Year']],s?.cycle||'M')}</select></label></div>
+  openSheet(s?'Edit':'Add subscription / bill',`<label>Name<input name="name" required maxlength="60" value="${h(s?.name||'')}"></label><div class="two"><label>Amount (₹)<input name="amt" inputmode="decimal" required value="${s?s.amt/100:''}"></label><label>Every<select name="cycle">${opt([['M','Month'],['Q','Quarter (3 months)'],['Y','Year']],s?.cycle||'M')}</select></label></div>
    <div class="two"><label>Next date<input type="date" name="next" required value="${h(s?.next||today())}"></label><label>Paid from<select name="acct">${aOpts(['BANK','CASH','CARD'],s?.acct)}</select></label></div><label>Category<select name="cat">${cOpts('EXP',s?.cat||catBy('Subscriptions')?.id)}</select></label><label class="ck"><input type="checkbox" name="on" ${!s||s.on?'checked':''}> Active</label>${s?`<button type="button" class="btn s d" data-act="delSub" data-id="${h(s.id)}">Delete</button>`:''}`,fd=>{
     const x=s||{id:uid()};x.name=need(fd.name.trim(),'Name it');x.amt=amt(fd.amt);x.cycle=fd.cycle;x.next=need(fd.next,'Pick date');x.acct=need(fd.acct,'Choose account');x.cat=fd.cat;x.on=!!fd.on;if(!s)S.subs.push(x);audit('subscription',x.name);changed()});
 }
@@ -2026,10 +2050,10 @@ function catDelSheet(id){
 function catForm(c){
   openSheet(c?'Edit category':'Add category',`<label>Name<input name="name" required maxlength="40" value="${h(c?.name||'')}"></label>${c?'':`<label>Kind<select name="kind">${opt([['EXP','Expense'],['INC','Income']],'EXP')}</select></label>`}
    ${c&&!PROTECTED_CATS.includes(c.name)?`<button type="button" class="btn s d" data-act="delCat" data-id="${h(c.id)}">Delete or merge…</button>`:''}
-   ${!c||c.kind==='EXP'?`<label>Monthly budget (₹, optional)<input name="budget" inputmode="decimal" value="${c?.budget?c.budget/100:''}"></label><label class="ck"><input type="checkbox" name="fixed" ${c?.fixed?'checked':''}> Fixed cost (rent, EMI, bills)</label>`:''}`,fd=>{
+   ${!c||c.kind==='EXP'?`<div class="two"><label>Budget / usual amount (₹, optional)<input name="budget" inputmode="decimal" value="${c?.budget?c.budget/100:''}"></label><label>Per<select name="per">${opt([['M','Month'],['Q','Quarter'],['Y','Year']],catPer(c))}</select></label></div><label class="ck"><input type="checkbox" name="fixed" ${c?.fixed?'checked':''}> Fixed cost (rent, EMI, bills, maintenance, insurance)</label><p class="sm mut" style="margin:0">For a quarterly or yearly fixed cost, your monthly budget sets aside 1/3 or 1/12 of it every month instead of taking it all in the month you pay. Enter the usual amount so the share is right.</p>`:''}`,fd=>{
     const x=c||{id:(fd.kind==='INC'?'i':'e')+uid(),kind:fd.kind};const nm=need(fd.name.trim(),'Name it');if(S.cats.some(o=>o!==x&&o.name===nm&&o.kind===x.kind))throw new Error('Already exists');
     if(c&&['Capital gains','Unreimbursed work','Loan interest','Salary'].includes(c.name)&&nm!==c.name)throw new Error('This category is used by the app; it cannot be renamed');
-    x.name=nm;if(x.kind==='EXP'){x.budget=optAmt(fd.budget);x.fixed=!!fd.fixed}if(!c)S.cats.push(x);changed()});
+    x.name=nm;if(x.kind==='EXP'){x.budget=optAmt(fd.budget);x.fixed=!!fd.fixed;x.per=PER_M[fd.per]?fd.per:'M'}if(!c)S.cats.push(x);changed()});
 }
 
 /* ---------- actions ---------- */
